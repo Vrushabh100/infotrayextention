@@ -1,0 +1,12 @@
+# Local and sensitive files
+.env
+.env.*
+!.env.example
+node_modules/
+*.local.*
+.DS_Store
+Thumbs.db
+
+# Archives: keep only the current release build
+*.zip
+!dist/infotray-2.1.3.zip

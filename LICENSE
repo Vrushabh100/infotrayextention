@@ -1,0 +1,44 @@
+Infotray Proprietary License
+
+Copyright (c) 2026 Infotray. All rights reserved.
+
+THIS IS A PROPRIETARY LICENSE, NOT AN OPEN-SOURCE LICENSE.
+
+1. OWNERSHIP
+
+   Infotray, including its source code, object code, user-interface design, visual design,
+   functionality, features, documentation, build artifacts, and the underlying idea, is the
+   exclusive property of the copyright holder.
+
+2. NO LICENSE GRANTED
+
+   No license, permission, or right is granted to any person or entity except the limited right
+   to install and use an official published build of the extension for its intended purpose.
+   No right is granted to any source code, design, documentation, or other material in this
+   repository.
+
+3. STRICT RESTRICTIONS
+
+   You may not copy, reproduce, modify, adapt, translate, publish, distribute, sublicense, sell,
+   rent, lease, lend, reverse engineer, decompile, disassemble, clone, or create derivative works
+   from any part of Infotray. You may not use its code, design, features, functionality, or
+   idea to create, train, or assist in creating a competing or substantially similar product.
+
+   COPYING THIS EXTENSION'S FUNCTIONALITIES, CODE, DESIGN, AND IDEA ARE STRICTLY RESTRICTED. THIS IDEA IS PATENTED, INCLUDING FUNCTIONALITIES, DESIGN, FUNCTIONS, FEATURES, AND CODE AND BUILDS.
+
+4. VENDORED COMPONENT
+
+   The file `extension/liquid-glass.js` is a vendored third-party open-source component and remains
+   subject to its own upstream license and attribution. This proprietary license applies to the
+   remainder of the project and to the project as a whole.
+
+5. NO WARRANTY
+
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING
+   BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, AND
+   NON-INFRINGEMENT. IN NO EVENT SHALL THE COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES, OR
+   OTHER LIABILITY ARISING FROM, OUT OF, OR IN CONNECTION WITH THE SOFTWARE OR ITS USE.
+
+6. CONTACT
+
+   For licensing or permissions, contact the publisher listed on the extension's store page.

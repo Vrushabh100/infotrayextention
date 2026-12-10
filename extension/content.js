@@ -1,0 +1,4976 @@
+/*
+ * Infotray — proprietary source. Copyright (c) 2026 Infotray.
+ *
+ * COPYING THIS EXTENSION'S FUNCTIONALITIES, CODE, DESIGN, AND IDEA ARE STRICTLY RESTRICTED. THIS IDEA IS PATENTED, INCLUDING FUNCTIONALITIES, DESIGN, FUNCTIONS, FEATURES, AND CODE AND BUILDS.
+ *
+ * All rights reserved. See LICENSE and NOTICE.md. No permission is granted to
+ * copy, clone, reverse engineer, or reuse this code, design, or functionality.
+ */
+
+(() => {
+    'use strict';
+
+    const FLAG = '__infotray_v2_loaded__';
+    if (window[FLAG]) return;
+    window[FLAG] = true;
+
+    function disableGlassPageWorker() {
+        try {
+            if (typeof Worker !== 'undefined') window.Worker = undefined;
+        } catch (_) {
+            /* ignore */
+        }
+    }
+    disableGlassPageWorker();
+
+    const IS_TOP = (() => {
+        try {
+            return window.top === window;
+        } catch (_) {
+            return false;
+        }
+    })();
+
+    const AUTO_LOCK_MS = 5 * 60 * 1000;
+    const DRAG_THRESHOLD = 6;
+    const MAX_FILE_BYTES = 2.5 * 1024 * 1024;
+    const VAULT_KEY = 'infotray_vault_enc_v1';
+    const LEGACY_KEY = 'infotray_vault';
+    const ACTIVE_PROFILE_KEY = 'infotray_active_profile';
+    const DOCK_KEY = 'infotray_dock_side';
+    const THEME_KEY = 'infotray_theme';
+
+    const CATEGORY_KEYS = ['personal', 'login', 'docs', 'custom'];
+    const DEFAULT_CATEGORIES = {
+        personal: 'Personal',
+        login: 'Login',
+        docs: 'Docs',
+        custom: 'Custom'
+    };
+    const OLD_CATEGORY_MAP = {
+        creds: 'login',
+        work: 'custom',
+        social: 'custom',
+        all: 'personal'
+    };
+
+    /* ------------------------------------------------------------------ */
+    /* runtime helpers                                                     */
+    /* ------------------------------------------------------------------ */
+
+    function send(message) {
+        return new Promise((resolve, reject) => {
+            try {
+                chrome.runtime.sendMessage(message, (response) => {
+                    const error = chrome.runtime.lastError;
+                    if (error) reject(new Error(error.message));
+                    else resolve(response);
+                });
+            } catch (error) {
+                reject(error);
+            }
+        });
+    }
+
+    function el(tag, className, text) {
+        const node = document.createElement(tag);
+        if (className) node.className = className;
+        if (text != null) node.textContent = String(text);
+        return node;
+    }
+
+    function genId(prefix) {
+        try {
+            return (prefix || 'id') + '_' + crypto.randomUUID().replace(/-/g, '').slice(0, 16);
+        } catch (_) {
+            return (prefix || 'id') + '_' + Math.random().toString(36).slice(2, 12);
+        }
+    }
+
+    function normalizeText(value) {
+        return String(value == null ? '' : value)
+            .toLowerCase()
+            .replace(/\s+/g, ' ')
+            .trim();
+    }
+
+    function parseDomains(raw) {
+        return [...new Set(
+            String(raw || '')
+                .split(/[\s,]+/)
+                .map((part) => part.trim().toLowerCase())
+                .filter(Boolean)
+                .map((part) => part.replace(/^https?:\/\//, '').split('/')[0].split(':')[0])
+                .filter(Boolean)
+        )].slice(0, 20);
+    }
+
+    function domainMatches(host, pattern) {
+        if (!host || !pattern) return false;
+        let normalized = String(pattern).trim().toLowerCase();
+        normalized = normalized.replace(/^https?:\/\//, '').split('/')[0].split(':')[0];
+        normalized = normalized.replace(/^\*\./, '').replace(/^\./, '');
+        if (!normalized) return false;
+        host = String(host).toLowerCase();
+        return host === normalized || host.endsWith('.' + normalized);
+    }
+
+    function itemMatchesCurrentSite(item) {
+        const domains = Array.isArray(item && item.domains) ? item.domains : [];
+        if (!domains.length) return true;
+        const host = location.hostname;
+        return domains.some((domain) => domainMatches(host, domain));
+    }
+
+    function truncate(value, length) {
+        const text = String(value == null ? '' : value);
+        return text.length > length ? text.slice(0, length - 1) + '…' : text;
+    }
+
+    /* ------------------------------------------------------------------ */
+    /* vault model                                                         */
+    /* ------------------------------------------------------------------ */
+
+    function sanitizeItem(raw) {
+        if (!raw || typeof raw !== 'object') return null;
+
+        const label = typeof raw.label === 'string' ? raw.label.trim().slice(0, 200) : '';
+        if (!label) return null;
+
+        const isCreds = raw.type === 'creds' || raw.cat === 'creds' || (raw.pass != null && raw.value == null);
+
+        let cat = typeof raw.cat === 'string' ? raw.cat.trim().toLowerCase() : '';
+        if (isCreds) cat = 'login';
+        else if (OLD_CATEGORY_MAP[cat]) cat = OLD_CATEGORY_MAP[cat];
+        else if (!CATEGORY_KEYS.includes(cat)) cat = 'personal';
+
+        const item = {
+            id: typeof raw.id === 'string' && raw.id ? raw.id.slice(0, 64) : genId('i'),
+            label,
+            cat,
+            pinned: raw.pinned === true || raw.favorite === true,
+            useCount: Number.isFinite(Number(raw.useCount))
+                ? Math.max(0, Math.min(1000000, Math.floor(Number(raw.useCount))))
+                : 0
+        };
+
+        if (isCreds) {
+            item.type = 'creds';
+            item.email = typeof raw.email === 'string' ? raw.email : '';
+            item.pass = typeof raw.pass === 'string' ? raw.pass : '';
+        } else {
+            item.value = raw.value == null ? '' : String(raw.value);
+        }
+
+        const domains = Array.isArray(raw.domains)
+            ? raw.domains
+            : (typeof raw.domains === 'string' ? raw.domains.split(/[\s,]+/) : []);
+
+        const cleanDomains = [...new Set(
+            domains
+                .map((domain) => String(domain).trim().toLowerCase())
+                .filter(Boolean)
+        )].slice(0, 20);
+
+        if (cleanDomains.length) item.domains = cleanDomains;
+
+        if (
+            raw.file &&
+            typeof raw.file === 'object' &&
+            typeof raw.file.dataUrl === 'string' &&
+            /^data:[\w.+-]+\/[\w.+-]+;base64,/i.test(raw.file.dataUrl)
+        ) {
+            item.file = {
+                name: typeof raw.file.name === 'string' ? raw.file.name.slice(0, 200) : 'file',
+                type: typeof raw.file.type === 'string' ? raw.file.type : '',
+                dataUrl: raw.file.dataUrl
+            };
+        }
+
+        return item;
+    }
+
+    function normalizeCategories(raw) {
+        const source = raw && typeof raw === 'object' ? raw : {};
+        const categories = { ...DEFAULT_CATEGORIES };
+
+        CATEGORY_KEYS.forEach((key) => {
+            const value = source[key];
+            if (typeof value === 'string' && value.trim()) {
+                categories[key] = value.trim().slice(0, 24);
+            }
+        });
+
+        return categories;
+    }
+
+    function normalizeVault(raw) {
+        let profiles = [];
+
+        if (Array.isArray(raw)) {
+            profiles = [{ id: 'p_self', name: 'Self', items: raw }];
+        } else if (raw && Array.isArray(raw.profiles)) {
+            profiles = raw.profiles;
+        } else if (raw && Array.isArray(raw.items)) {
+            profiles = [{ id: 'p_self', name: 'Self', items: raw.items }];
+        }
+
+        const settings = raw && !Array.isArray(raw) && raw.settings && typeof raw.settings === 'object'
+            ? raw.settings
+            : {};
+
+        const usedIds = new Set();
+        profiles = profiles.map((profile, index) => {
+            let id = profile && typeof profile.id === 'string' && profile.id ? profile.id : genId('p');
+            while (usedIds.has(id)) id = genId('p');
+            usedIds.add(id);
+
+            const name = profile && typeof profile.name === 'string' && profile.name.trim()
+                ? profile.name.trim().slice(0, 40)
+                : 'Profile ' + (index + 1);
+
+            const items = profile && Array.isArray(profile.items)
+                ? profile.items.map(sanitizeItem).filter(Boolean)
+                : [];
+
+            return { id, name, items };
+        });
+
+        if (!profiles.length) {
+            profiles = [{ id: genId('p'), name: 'Self', items: [] }];
+        }
+
+        return {
+            version: 3,
+            settings: { categories: normalizeCategories(settings.categories) },
+            profiles
+        };
+    }
+
+    function legacyItems(raw) {
+        if (!Array.isArray(raw)) return [];
+
+        return raw
+            .filter((item) => {
+                if (!item || typeof item !== 'object') return false;
+                if (item.label === 'College Mailpass' && String(item.pass || '') === 'secret123') return false;
+                if (item.label === 'Full Name' && item.value === 'Developer') return false;
+                if (item.label === 'Email' && item.value === 'dev@example.com') return false;
+                return true;
+            })
+            .map(sanitizeItem)
+            .filter(Boolean);
+    }
+
+    /* ------------------------------------------------------------------ */
+    /* fill engine (runs in every frame)                                   */
+    /* ------------------------------------------------------------------ */
+
+    function isFillable(node) {
+        if (!node || node.nodeType !== 1) return false;
+        if (node.disabled) return false;
+
+        const tag = node.tagName.toLowerCase();
+
+        if (tag === 'input') {
+            const type = (node.type || 'text').toLowerCase();
+            if (['button', 'submit', 'reset', 'image', 'hidden'].includes(type)) return false;
+            if (node.readOnly && type !== 'file') return false;
+            return true;
+        }
+
+        if (tag === 'textarea') return !node.readOnly;
+        if (tag === 'select') return true;
+        if (node.isContentEditable) return true;
+
+        return false;
+    }
+
+    function findFillableAt(x, y) {
+        let node = document.elementFromPoint(x, y);
+        if (!node) return null;
+
+        if (node.nodeType !== 1) node = node.parentElement;
+        if (!node) return null;
+
+        const label = node.closest ? node.closest('label') : null;
+        if (label) {
+            let control = label.control;
+            if (!control) control = label.querySelector('input, select, textarea, [contenteditable]');
+            if (control) node = control;
+        }
+
+        let editable = node.closest ? node.closest('[contenteditable]') : null;
+        while (editable && editable.getAttribute('contenteditable') === 'false') {
+            editable = editable.parentElement
+                ? editable.parentElement.closest('[contenteditable]')
+                : null;
+        }
+
+        if (editable && editable.isContentEditable) {
+            return editable;
+        }
+
+        const control = node.closest ? node.closest('input, textarea, select') : null;
+        return isFillable(control) ? control : null;
+    }
+
+    function dispatchInput(node) {
+        try {
+            node.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+            node.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
+        } catch (_) {
+            /* older engines */
+        }
+    }
+
+    function showTick(node) {
+        if (!node || !node.isConnected) return;
+
+        try {
+            const rect = node.getBoundingClientRect();
+            const size = 22;
+            const left = Math.min(
+                Math.max(4, window.innerWidth - size - 4),
+                Math.max(4, rect.right - size + 2)
+            );
+            const top = Math.min(
+                Math.max(4, window.innerHeight - size - 4),
+                Math.max(4, rect.top - size / 2)
+            );
+
+            const tick = document.createElement('div');
+            tick.setAttribute('aria-hidden', 'true');
+            tick.textContent = '\u2713';
+
+            const styles = {
+                position: 'fixed',
+                left: left + 'px',
+                top: top + 'px',
+                width: size + 'px',
+                height: size + 'px',
+                display: 'flex',
+                'align-items': 'center',
+                'justify-content': 'center',
+                'border-radius': '999px',
+                background: '#16a34a',
+                color: '#fff',
+                font: '600 14px/1 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif',
+                'box-shadow': '0 3px 10px rgba(22,163,74,.45)',
+                'pointer-events': 'none',
+                'z-index': '2147483647',
+                opacity: '0',
+                transform: 'scale(.55)',
+                transition: 'opacity .14s ease, transform .18s cubic-bezier(.2,1.4,.4,1)'
+            };
+
+            Object.keys(styles).forEach((key) => {
+                tick.style.setProperty(key, styles[key], 'important');
+            });
+
+            document.documentElement.appendChild(tick);
+
+            requestAnimationFrame(() => {
+                tick.style.setProperty('opacity', '1', 'important');
+                tick.style.setProperty('transform', 'scale(1)', 'important');
+            });
+
+            setTimeout(() => {
+                tick.style.setProperty('opacity', '0', 'important');
+                tick.style.setProperty('transform', 'scale(.85)', 'important');
+                setTimeout(() => tick.remove(), 180);
+            }, 900);
+        } catch (_) {
+            /* ignore */
+        }
+    }
+
+    function setNativeValue(node, value, prototype) {
+        try {
+            const descriptor = Object.getOwnPropertyDescriptor(prototype, 'value');
+            if (descriptor && descriptor.set) descriptor.set.call(node, value);
+            else node.value = value;
+        } catch (_) {
+            try {
+                node.value = value;
+            } catch (_) {
+                /* ignore */
+            }
+        }
+    }
+
+    function labelTextFor(node) {
+        const parts = [];
+        if (node.labels) {
+            Array.from(node.labels).forEach((label) => parts.push(label.textContent || ''));
+        }
+        if (node.getAttribute) {
+            const aria = node.getAttribute('aria-label');
+            const title = node.getAttribute('title');
+            if (aria) parts.push(aria);
+            if (title) parts.push(title);
+        }
+        return normalizeText(parts.join(' '));
+    }
+
+    function normalizeDateValue(raw, kind) {
+        const text = String(raw == null ? '' : raw).trim();
+        if (!text) return '';
+
+        const pad = (number) => String(number).padStart(2, '0');
+
+        function datePart() {
+            if (/^\d{4}-\d{2}-\d{2}$/.test(text)) return text;
+
+            const match = text.match(/^(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{2,4})$/);
+            if (match) {
+                let day = Number(match[1]);
+                let month = Number(match[2]);
+                let year = Number(match[3]);
+                if (match[3].length === 2) year += year < 50 ? 2000 : 1900;
+                if (month > 12) {
+                    const swap = day;
+                    day = month;
+                    month = swap;
+                }
+                if (month < 1 || month > 12 || day < 1 || day > 31) return '';
+                return `${year}-${pad(month)}-${pad(day)}`;
+            }
+
+            const timestamp = Date.parse(text);
+            if (!Number.isNaN(timestamp)) {
+                const date = new Date(timestamp);
+                return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+            }
+
+            return '';
+        }
+
+        function timePart() {
+            const match = text.match(/(\d{1,2}):(\d{2})/);
+            if (!match) return '';
+            const hours = Number(match[1]);
+            const minutes = Number(match[2]);
+            if (hours > 23 || minutes > 59) return '';
+            return `${pad(hours)}:${pad(minutes)}`;
+        }
+
+        if (kind === 'date') return datePart();
+        if (kind === 'time') return timePart();
+        if (kind === 'datetime-local') {
+            const date = datePart();
+            const time = timePart();
+            return date && time ? `${date}T${time}` : '';
+        }
+
+        return '';
+    }
+
+    function setCheckbox(node, value) {
+        const text = String(value == null ? '' : value).trim().toLowerCase();
+        const desired = !/^(false|no|0|off|unchecked)$/.test(text);
+
+        if (node.checked === desired) {
+            dispatchInput(node);
+            return { ok: true };
+        }
+
+        try {
+            node.click();
+        } catch (_) {
+            /* ignore */
+        }
+
+        if (node.checked !== desired) {
+            try {
+                node.checked = desired;
+            } catch (_) {
+                /* ignore */
+            }
+            dispatchInput(node);
+        }
+
+        return { ok: true };
+    }
+
+    function setRadio(node, value) {
+        const wanted = normalizeText(value);
+        if (!wanted) return { ok: false, reason: 'not-matched' };
+
+        const root = node.form || node.ownerDocument;
+        const name = node.name;
+        let group = [node];
+
+        if (name && root && root.querySelectorAll) {
+            group = Array.from(root.querySelectorAll('input[type="radio"]'))
+                .filter((radio) => radio.name === name);
+            if (!group.length) group = [node];
+        }
+
+        let match = group.find((radio) => normalizeText(radio.value) === wanted);
+        if (!match) match = group.find((radio) => labelTextFor(radio) === wanted);
+        if (!match) {
+            match = group.find((radio) => {
+                const text = labelTextFor(radio);
+                return (radio.value && normalizeText(radio.value).includes(wanted)) ||
+                    (text && text.includes(wanted));
+            });
+        }
+
+        if (!match) return { ok: false, reason: 'not-matched' };
+        if (match.checked) return { ok: true };
+
+        try {
+            match.click();
+        } catch (_) {
+            /* ignore */
+        }
+
+        if (!match.checked) {
+            try {
+                match.checked = true;
+            } catch (_) {
+                /* ignore */
+            }
+            dispatchInput(match);
+        }
+
+        return { ok: true };
+    }
+
+    function setSelect(node, value) {
+        const wanted = normalizeText(value);
+        const options = Array.from(node.options || []);
+
+        let option = options.find((item) => normalizeText(item.value) === wanted);
+        if (!option) option = options.find((item) => normalizeText(item.textContent) === wanted);
+        if (!option) {
+            option = options.find((item) => {
+                const optionValue = normalizeText(item.value);
+                const optionText = normalizeText(item.textContent);
+                return wanted && (optionValue.includes(wanted) || optionText.includes(wanted));
+            });
+        }
+
+        if (!option) return { ok: false, reason: 'not-matched' };
+
+        try {
+            const descriptor = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value');
+            if (descriptor && descriptor.set) descriptor.set.call(node, option.value);
+            else node.value = option.value;
+        } catch (_) {
+            node.value = option.value;
+        }
+
+        dispatchInput(node);
+        return { ok: true };
+    }
+
+    function setContentEditable(node, value) {
+        const text = String(value == null ? '' : value);
+
+        try {
+            node.focus();
+            const selection = window.getSelection();
+            const range = document.createRange();
+            range.selectNodeContents(node);
+            selection.removeAllRanges();
+            selection.addRange(range);
+
+            let inserted = false;
+            try {
+                inserted = document.execCommand('insertText', false, text);
+            } catch (_) {
+                inserted = false;
+            }
+
+            if (!inserted) node.textContent = text;
+
+            const endRange = document.createRange();
+            endRange.selectNodeContents(node);
+            endRange.collapse(false);
+            selection.removeAllRanges();
+            selection.addRange(endRange);
+
+            dispatchInput(node);
+            return { ok: true };
+        } catch (_) {
+            try {
+                node.textContent = text;
+                dispatchInput(node);
+                return { ok: true };
+            } catch (_) {
+                return { ok: false, reason: 'not-supported' };
+            }
+        }
+    }
+
+    function dataUrlToBlob(dataUrl) {
+        const comma = dataUrl.indexOf(',');
+        if (comma < 0) return null;
+
+        const header = dataUrl.slice(5, comma);
+        const isBase64 = /;base64$/i.test(header);
+        const mime = header.replace(/;base64$/i, '') || 'application/octet-stream';
+        const payload = dataUrl.slice(comma + 1);
+
+        try {
+            if (isBase64) {
+                const binary = atob(payload);
+                const bytes = new Uint8Array(binary.length);
+                for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+                return new Blob([bytes], { type: mime });
+            }
+
+            return new Blob([decodeURIComponent(payload)], { type: mime });
+        } catch (_) {
+            return null;
+        }
+    }
+
+    function setFile(node, file) {
+        if (!file || !file.dataUrl) return { ok: false, reason: 'no-file' };
+
+        const blob = dataUrlToBlob(file.dataUrl);
+        if (!blob) return { ok: false, reason: 'no-file' };
+
+        try {
+            const name = file.name || 'upload';
+            const upload = new File([blob], name, { type: file.type || blob.type || 'application/octet-stream' });
+            const transfer = new DataTransfer();
+            transfer.items.add(upload);
+            node.files = transfer.files;
+            dispatchInput(node);
+            return { ok: true };
+        } catch (_) {
+            return { ok: false, reason: 'not-supported' };
+        }
+    }
+
+    async function fillTarget(node, payload) {
+        if (!isFillable(node)) return { ok: false, reason: 'not-a-field' };
+
+        const value = payload && payload.value != null ? String(payload.value) : '';
+        const file = payload && payload.file ? payload.file : null;
+        const tag = node.tagName.toLowerCase();
+
+        if (tag === 'input' && String(node.type).toLowerCase() === 'file') {
+            return setFile(node, file);
+        }
+
+        if (tag === 'select') return setSelect(node, value);
+
+        if (tag === 'input') {
+            const type = String(node.type || 'text').toLowerCase();
+
+            if (type === 'checkbox') return setCheckbox(node, value);
+            if (type === 'radio') return setRadio(node, value);
+
+            if (type === 'date' || type === 'time' || type === 'datetime-local') {
+                const normalized = normalizeDateValue(value, type);
+                if (!normalized) return { ok: false, reason: 'not-matched' };
+                setNativeValue(node, normalized, HTMLInputElement.prototype);
+                dispatchInput(node);
+                return { ok: true };
+            }
+
+            setNativeValue(node, value, HTMLInputElement.prototype);
+            dispatchInput(node);
+            return { ok: true };
+        }
+
+        if (tag === 'textarea') {
+            setNativeValue(node, value, HTMLTextAreaElement.prototype);
+            dispatchInput(node);
+            return { ok: true };
+        }
+
+        if (node.isContentEditable) {
+            return setContentEditable(node, value);
+        }
+
+        return { ok: false, reason: 'not-a-field' };
+    }
+
+    function createAgent() {
+        let session = null;
+        let sessionTimer = null;
+        let lastX = 0;
+        let lastY = 0;
+        let hover = null;
+        let moveFrame = 0;
+
+        const savedOutline = new WeakMap();
+
+        function addOutline(node) {
+            if (!node || savedOutline.has(node)) return;
+            savedOutline.set(node, {
+                outline: node.style.getPropertyValue('outline'),
+                outlinePriority: node.style.getPropertyPriority('outline'),
+                offset: node.style.getPropertyValue('outline-offset'),
+                offsetPriority: node.style.getPropertyPriority('outline-offset'),
+                shadow: node.style.getPropertyValue('box-shadow'),
+                shadowPriority: node.style.getPropertyPriority('box-shadow')
+            });
+
+            node.style.setProperty('outline', '2px solid #5b6b80', 'important');
+            node.style.setProperty('outline-offset', '2px', 'important');
+            node.style.setProperty('box-shadow', '0 0 0 4px rgba(91, 107, 128, 0.18)', 'important');
+        }
+
+        function removeOutline(node) {
+            const saved = savedOutline.get(node);
+            if (!saved) return;
+            savedOutline.delete(node);
+
+            const restore = (property, value, priority) => {
+                if (value) node.style.setProperty(property, value, priority || '');
+                else node.style.removeProperty(property);
+            };
+
+            restore('outline', saved.outline, saved.outlinePriority);
+            restore('outline-offset', saved.offset, saved.offsetPriority);
+            restore('box-shadow', saved.shadow, saved.shadowPriority);
+        }
+
+        function clearHover() {
+            if (hover) removeOutline(hover);
+            hover = null;
+        }
+
+        function updateHover() {
+            if (!session) return;
+            if (moveFrame) return;
+
+            moveFrame = requestAnimationFrame(() => {
+                moveFrame = 0;
+                if (!session) return;
+                const next = findFillableAt(lastX, lastY);
+                if (next === hover) return;
+                clearHover();
+                hover = next;
+                if (hover) addOutline(hover);
+            });
+        }
+
+        function onMouseMove(event) {
+            if (!session) return;
+            lastX = event.clientX;
+            lastY = event.clientY;
+            updateHover();
+        }
+
+        function onScroll() {
+            if (!session) return;
+            updateHover();
+        }
+
+        function clearSession() {
+            session = null;
+            if (sessionTimer) {
+                clearTimeout(sessionTimer);
+                sessionTimer = null;
+            }
+            clearHover();
+        }
+
+        function report(payload, result, label) {
+            const message = {
+                action: 'it_fill_result',
+                session: payload.session,
+                ok: !!result.ok,
+                reason: result.reason || '',
+                label: label || payload.label || ''
+            };
+
+            if (IS_TOP) {
+                if (ui) ui.showFillResult(message);
+            } else {
+                send({ action: 'it_relay_to_top', payload: message }).catch(() => {});
+            }
+        }
+
+        async function onDrop(message) {
+            if (!session || !message || message.session !== session) {
+                return { handled: false };
+            }
+
+            const capturedSession = session;
+            const target = findFillableAt(lastX, lastY) || (hover && hover.isConnected ? hover : null);
+            clearSession();
+
+            if (!target) return { handled: false };
+
+            let result;
+            try {
+                result = await fillTarget(target, message.payload || {});
+            } catch (_) {
+                result = { ok: false, reason: 'not-supported' };
+            }
+
+            if (result && result.ok) showTick(target);
+
+            report(
+                { session: capturedSession, label: message.payload && message.payload.label },
+                result,
+                message.payload && message.payload.label
+            );
+
+            return { handled: true, result };
+        }
+
+        function onDragStart(nextSession) {
+            clearSession();
+            session = nextSession;
+            if (sessionTimer) clearTimeout(sessionTimer);
+            sessionTimer = setTimeout(clearSession, 12000);
+            updateHover();
+        }
+
+        function onDragEnd(requestedSession) {
+            if (!requestedSession || requestedSession === session) clearSession();
+        }
+
+        function updatePosition(x, y) {
+            lastX = x;
+            lastY = y;
+            if (session) updateHover();
+        }
+
+        window.addEventListener('mousemove', onMouseMove, true);
+        window.addEventListener('scroll', onScroll, true);
+
+        return {
+            onDragStart,
+            onDragEnd,
+            onDrop,
+            updatePosition,
+            clear: clearSession,
+            fillAt(x, y, payload, sessionId) {
+                const target = findFillableAt(x, y);
+                if (!target) return Promise.resolve({ handled: false });
+                return fillTarget(target, payload).then((result) => {
+                    if (result && result.ok) showTick(target);
+                    if (sessionId) {
+                        report(
+                            { session: sessionId, label: payload && payload.label },
+                            result,
+                            payload && payload.label
+                        );
+                    }
+                    return { handled: true, result };
+                });
+            }
+        };
+    }
+
+    const agent = createAgent();
+    let ui = null;
+
+    /* ------------------------------------------------------------------ */
+    /* runtime message routing                                             */
+    /* ------------------------------------------------------------------ */
+
+    chrome.runtime.onMessage.addListener((message) => {
+        if (!message || typeof message !== 'object') return;
+
+        if (IS_TOP && message.action === 'it_toggle') {
+            if (ui) ui.toggle();
+            return;
+        }
+
+        if (IS_TOP && message.action === 'it_locked') {
+            if (ui) ui.onLocked();
+            return;
+        }
+
+        if (IS_TOP && message.action === 'it_fill_result') {
+            if (ui) ui.showFillResult(message);
+            return;
+        }
+
+        if (message.action === 'it_drag_start') {
+            agent.onDragStart(message.session);
+        } else if (message.action === 'it_frame_drop') {
+            agent.onDrop(message);
+        } else if (message.action === 'it_drag_end') {
+            agent.onDragEnd(message.session);
+        }
+    });
+
+    if (!IS_TOP) return;
+
+    /* ------------------------------------------------------------------ */
+    /* monochrome icon set (SF Symbols flavour)                            */
+    /* ------------------------------------------------------------------ */
+
+    const ICONS = {
+        shield: '<path d="M12 3 5 6v5.4c0 4.2 2.9 7.4 7 8.6 4.1-1.2 7-4.4 7-8.6V6z"/><path d="m9.3 11.7 1.8 1.8 3.6-3.8"/>',
+        lock: '<rect x="5" y="10.5" width="14" height="9.5" rx="2.6"/><path d="M8.2 10.5V7.8a3.8 3.8 0 0 1 7.6 0v2.7"/><circle cx="12" cy="15.2" r="1.2" fill="currentColor" stroke="none"/>',
+        x: '<path d="m6.5 6.5 11 11"/><path d="m17.5 6.5-11 11"/>',
+        undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10a5 5 0 0 1 0 10h-3"/>',
+        sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2.6v2.1"/><path d="M12 19.3v2.1"/><path d="m4.6 4.6 1.5 1.5"/><path d="m17.9 17.9 1.5 1.5"/><path d="M2.6 12h2.1"/><path d="M19.3 12h2.1"/><path d="m4.6 19.4 1.5-1.5"/><path d="m17.9 6.1 1.5-1.5"/>',
+        moon: '<path d="M20.2 14.4A8.2 8.2 0 0 1 9.6 3.8 8.3 8.3 0 1 0 20.2 14.4z"/>',
+        eye: '<path d="M2.5 12S6 5.6 12 5.6 21.5 12 21.5 12 18 18.4 12 18.4 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3.1"/>',
+        eyeOff: '<path d="M4 4l16 16"/><path d="M9.9 5.3A9.9 9.9 0 0 1 12 5c6 0 9.5 7 9.5 7a16.4 16.4 0 0 1-3.2 4.2"/><path d="M6.3 6.7A16.4 16.4 0 0 0 2.5 12S6 19 12 19a9.4 9.4 0 0 0 3.6-.7"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/>',
+        plus: '<path d="M12 5.5v13"/><path d="M5.5 12h13"/>',
+        search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.3-3.3"/>',
+        user: '<circle cx="12" cy="8" r="3.6"/><path d="M5 20a7 7 0 0 1 14 0"/>',
+        mail: '<rect x="3" y="5" width="18" height="14" rx="2.6"/><path d="m3.6 6.6 8.4 5.9 8.4-5.9"/>',
+        key: '<circle cx="8" cy="15.5" r="3.8"/><path d="m10.8 12.7 9-9"/><path d="m16.6 6.9 2 2"/><path d="m14.7 8.8 2 2"/>',
+        calendar: '<rect x="3.5" y="5" width="17" height="16" rx="2.6"/><path d="M8 3v4"/><path d="M16 3v4"/><path d="M3.5 10.2h17"/>',
+        tag: '<path d="M3.6 12.2V5.4A1.8 1.8 0 0 1 5.4 3.6h6.8a2 2 0 0 1 1.4.6l6.4 6.4a2 2 0 0 1 0 2.8l-6.2 6.2a2 2 0 0 1-2.8 0L4.2 13.6a2 2 0 0 1-.6-1.4z"/><circle cx="8" cy="8" r="1.3"/>',
+        file: '<path d="M6.2 3h6.3l5.3 5.3V20a1 1 0 0 1-1 1H6.2a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><path d="M12.4 3v5.4h5.4"/>',
+        message: '<path d="M4 5.2h16a1 1 0 0 1 1 1v9.6a1 1 0 0 1-1 1H9.4L4.4 21v-4.2a1 1 0 0 1-1-1V6.2a1 1 0 0 1 1-1z"/>',
+        phone: '<path d="M6.4 3.5h3l1.5 4-2 1.5a12.2 12.2 0 0 0 6.1 6.1l1.5-2 4 1.5v3a2 2 0 0 1-2.2 2A17.2 17.2 0 0 1 4.4 5.7a2 2 0 0 1 2-2.2z"/>',
+        pencil: '<path d="M4 20h4L19.6 8.4a2.1 2.1 0 0 0-3-3L5 17z"/><path d="m14.6 6 3.9 3.9"/>',
+        trash: '<path d="M4 7h16"/><path d="M9 7V4.6h6V7"/><path d="M6.2 7 7.2 20h9.6L17.8 7"/><path d="M10.2 11v5.4"/><path d="M13.8 11v5.4"/>',
+        star: '<path d="M12 3.4l2.6 5.4 5.9.8-4.3 4.2 1 5.9L12 17l-5.2 2.7 1-5.9-4.3-4.2 5.9-.8z"/>',
+        download: '<path d="M12 3.5v11"/><path d="m7.5 10 4.5 4.5 4.5-4.5"/><path d="M5 20h14"/>',
+        upload: '<path d="M12 20V9"/><path d="m7.5 13.5 4.5-4.5 4.5 4.5"/><path d="M5 4h14"/>',
+        check: '<path d="m5 12.5 4.5 4.5L19 7"/>'
+    };
+
+    function iconSvg(name, solid) {
+        const body = ICONS[name];
+        if (!body) return '';
+        return '<svg viewBox="0 0 24 24" fill="' + (solid ? 'currentColor' : 'none') +
+            '" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+            body + '</svg>';
+    }
+
+    function hydrateIcons(root) {
+        (root || document).querySelectorAll('[data-ico]').forEach((node) => {
+            const name = node.dataset.ico;
+            if (!ICONS[name]) return;
+            node.innerHTML = iconSvg(name, node.dataset.solid === 'true');
+        });
+    }
+
+    /* ------------------------------------------------------------------ */
+    /* styles                                                              */
+    /* ------------------------------------------------------------------ */
+
+    const CSS_TEXT = String.raw`
+        #it-root {
+            --fg: #0a1220;
+            --muted: #4d5a6d;
+            --faint: #7b8798;
+            --line: rgba(15, 23, 42, 0.10);
+            --field: rgba(255, 255, 255, 0.42);
+            --field-hover: rgba(255, 255, 255, 0.62);
+            --row-hover: rgba(255, 255, 255, 0.38);
+            --row-pin: rgba(255, 255, 255, 0.30);
+            --accent: #5b6b80;
+            --accent-ink: #ffffff;
+            --star: #f59e0b;
+            --success: #15803d;
+            --danger: #d92d20;
+            --icon-bg: rgba(255, 255, 255, 0.55);
+            --panel: rgba(255, 255, 255, 0.62);
+
+            position: fixed;
+            inset: 0;
+            z-index: 2147483647;
+            pointer-events: none;
+            color: var(--fg);
+            color-scheme: light;
+            font-family: "SF Pro Display", -apple-system, BlinkMacSystemFont, "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+            font-size: 13px;
+            line-height: 1.4;
+            -webkit-font-smoothing: antialiased;
+            text-rendering: optimizeLegibility;
+        }
+
+        #it-root[data-theme="dark"] {
+            color-scheme: dark;
+            --fg: #f4f7fb;
+            --muted: #b3bccb;
+            --faint: #8b96a7;
+            --line: rgba(255, 255, 255, 0.12);
+            --field: rgba(255, 255, 255, 0.10);
+            --field-hover: rgba(255, 255, 255, 0.15);
+            --row-hover: rgba(255, 255, 255, 0.10);
+            --row-pin: rgba(255, 255, 255, 0.07);
+            --accent: #a3b2c4;
+            --star: #fbbf24;
+            --success: #4ade80;
+            --danger: #fda29b;
+            --icon-bg: rgba(255, 255, 255, 0.14);
+            --panel: rgba(18, 22, 30, 0.74);
+        }
+
+        #it-root, #it-root *, #it-root *::before, #it-root *::after { box-sizing: border-box; }
+
+        #it-root [hidden], #it-root .it-hidden { display: none !important; }
+
+        #it-root button, #it-root input, #it-root select, #it-root textarea { font: inherit; }
+
+        #it-root button { -webkit-tap-highlight-color: transparent; }
+
+        #it-root :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+        /* scheme probe: reflects the OS colour scheme inside the shadow root */
+        #it-scheme-probe {
+            position: fixed;
+            left: 0;
+            top: 0;
+            width: 0;
+            height: 0;
+            overflow: hidden;
+            opacity: 0;
+            pointer-events: none;
+            color: rgb(11, 22, 33);
+        }
+        @media (prefers-color-scheme: dark) {
+            #it-scheme-probe { color: rgb(44, 55, 66); }
+        }
+
+        /* ---------- tray ---------- */
+        .tray {
+            position: fixed;
+            top: 14px;
+            bottom: 14px;
+            right: 14px;
+            width: 318px;
+            z-index: 60;
+            display: flex;
+            flex-direction: column;
+            padding: 14px 12px 12px;
+            border-radius: 28px;
+            color: var(--fg);
+            pointer-events: auto;
+            transition: transform 0.42s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.3s ease;
+        }
+
+        .tray.closed {
+            transform: translateX(calc(100% + 30px));
+            opacity: 0;
+            pointer-events: none;
+        }
+
+        /* ---------- free move + 8-side resize ---------- */
+        .tray .rz {
+            position: absolute;
+            z-index: 70;
+            touch-action: none;
+        }
+
+        .tray .rz-n { top: 0; left: 0; right: 0; height: 9px; cursor: ns-resize; }
+        .tray .rz-s { bottom: 0; left: 0; right: 0; height: 9px; cursor: ns-resize; }
+        .tray .rz-e { right: 0; top: 0; bottom: 0; width: 9px; cursor: ew-resize; }
+        .tray .rz-w { left: 0; top: 0; bottom: 0; width: 9px; cursor: ew-resize; }
+        .tray .rz-nw { top: 0; left: 0; width: 18px; height: 18px; cursor: nwse-resize; }
+        .tray .rz-ne { top: 0; right: 0; width: 18px; height: 18px; cursor: nesw-resize; }
+        .tray .rz-sw { bottom: 0; left: 0; width: 18px; height: 18px; cursor: nesw-resize; }
+        .tray .rz-se { bottom: 0; right: 0; width: 18px; height: 18px; cursor: nwse-resize; }
+        .tray .rz:hover { background: rgba(15, 23, 42, 0.07); }
+
+        .tray.it-moving,
+        .tray.it-resizing { user-select: none; -webkit-user-select: none; }
+        .tray.it-moving,
+        .tray.it-resizing { cursor: grabbing; }
+        #it-root.it-gesture,
+        #it-root.it-gesture * {
+            user-select: none !important;
+            -webkit-user-select: none !important;
+        }
+
+        .tray * { -webkit-tap-highlight-color: transparent; }
+
+        #it-root .tray:focus,
+        #it-root .tray:focus-visible { outline: 0; }
+
+        .t-head {
+            display: flex;
+            align-items: center;
+            gap: 7px;
+            padding: 1px 4px 6px;
+            flex: 0 0 auto;
+            cursor: grab;
+        }
+
+        .tray.it-moving .t-head,
+        .tray.it-resizing .t-head { cursor: grabbing; }
+
+        .t-logo {
+            width: 20px;
+            height: 20px;
+            flex: 0 0 auto;
+            display: grid;
+            place-items: center;
+            border-radius: 7px;
+            background:
+                radial-gradient(120% 120% at 22% 0%, rgba(255, 255, 255, 0.9), transparent 55%),
+                linear-gradient(150deg, #c9d2de, #8e9cae 55%, #5f6e82);
+            box-shadow: 0 4px 10px rgba(120, 135, 155, 0.32), inset 0 1px 1px rgba(255, 255, 255, 0.7);
+        }
+
+        .t-logo svg { width: 11px; height: 11px; color: #fff; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.25)); }
+
+        .t-title { display: flex; align-items: center; min-width: 0; }
+        .t-title b { font-size: 13px; letter-spacing: -0.01em; font-weight: 700; white-space: nowrap; }
+
+        .t-actions { margin-left: auto; display: flex; align-items: center; gap: 0; flex: 0 0 auto; }
+
+        .icon-btn {
+            width: 26px;
+            height: 26px;
+            display: grid;
+            place-items: center;
+            border: 0;
+            border-radius: 8px;
+            background: transparent;
+            color: var(--muted);
+            cursor: pointer;
+            padding: 0;
+            transition: background 0.15s ease, color 0.15s ease, opacity 0.15s ease;
+        }
+
+        .icon-btn:hover:not(:disabled) { background: var(--field-hover); color: var(--fg); }
+        .icon-btn:disabled { opacity: 0.3; cursor: default; }
+        .icon-btn.on { color: var(--fg); }
+        .icon-btn svg { width: 13.5px; height: 13.5px; }
+
+        .lock-mini {
+            width: 22px;
+            height: 22px;
+            display: grid;
+            place-items: center;
+            border: 0;
+            border-radius: 7px;
+            background: transparent;
+            color: var(--fg);
+            opacity: 0.72;
+            padding: 0;
+            cursor: pointer;
+            transition: background 0.15s ease, color 0.15s ease, opacity 0.15s ease;
+        }
+        .lock-mini svg { width: 12px; height: 12px; }
+        .lock-mini:hover { background: var(--field-hover); color: var(--fg); opacity: 1; }
+        .lock-mini:disabled { opacity: 0.3; cursor: default; }
+
+        .profile-btn {
+            width: 26px;
+            height: 26px;
+            flex: 0 0 auto;
+            display: grid;
+            place-items: center;
+            border-radius: 50%;
+            border: 1px solid rgba(15, 23, 42, 0.12);
+            background: rgba(255, 255, 255, 0.5);
+            color: var(--fg);
+            padding: 0;
+            cursor: pointer;
+            box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.7);
+            transition: background 0.15s ease, box-shadow 0.15s ease;
+        }
+        .profile-btn svg { width: 13px; height: 13px; }
+        .profile-btn:hover { background: rgba(255, 255, 255, 0.72); }
+        #it-root[data-theme="dark"] .profile-btn {
+            border-color: rgba(255, 255, 255, 0.16);
+            background: rgba(255, 255, 255, 0.12);
+            box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.14);
+        }
+        #it-root[data-theme="dark"] .profile-btn:hover { background: rgba(255, 255, 255, 0.18); }
+        .profile-btn.on { box-shadow: 0 0 0 3px rgba(120, 135, 155, 0.28), inset 0 1px 1px rgba(255, 255, 255, 0.6); }
+
+        .new-btn svg { width: 14px; height: 14px; }
+        .r-pin svg { width: 13px; height: 13px; }
+        .r-acts svg { width: 13px; height: 13px; }
+
+        /* ---------- profile menu (sibling of the tray so it never clips) ---------- */
+        .menu {
+            position: fixed;
+            z-index: 2147483646;
+            top: 58px;
+            right: 21px;
+            width: 244px;
+            padding: 6px;
+            border-radius: 16px;
+            border: 1px solid rgba(255, 255, 255, 0.62);
+            background: rgba(255, 255, 255, 0.74);
+            box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.9), 0 18px 44px rgba(8, 14, 26, 0.26);
+            backdrop-filter: blur(18px) saturate(150%);
+            -webkit-backdrop-filter: blur(18px) saturate(150%);
+            pointer-events: auto;
+            color: var(--fg);
+        }
+
+        #it-root[data-theme="dark"] .menu {
+            border-color: rgba(255, 255, 255, 0.16);
+            background: rgba(20, 25, 35, 0.78);
+            box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.12), 0 18px 44px rgba(0, 0, 0, 0.45);
+        }
+
+        .m-row {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            height: 34px;
+            padding: 0 4px 0 9px;
+            border-radius: 10px;
+            cursor: pointer;
+        }
+
+        .m-row:hover { background: var(--field); }
+
+        .m-row .m-name {
+            flex: 1;
+            min-width: 0;
+            border: 0;
+            background: transparent;
+            padding: 0;
+            text-align: left;
+            color: var(--fg);
+            font: 600 12px/1 inherit;
+            cursor: pointer;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .m-row .m-check {
+            width: 13px;
+            height: 13px;
+            flex: 0 0 auto;
+            display: grid;
+            place-items: center;
+            color: var(--fg);
+        }
+
+        .m-row .m-check svg { width: 12px; height: 12px; }
+
+        .m-acts { display: flex; gap: 3px; flex: 0 0 auto; }
+
+        .m-edit, .m-del, .m-exp, .m-imp {
+            width: 21px;
+            height: 21px;
+            display: grid;
+            place-items: center;
+            border: 1px solid transparent;
+            border-radius: 6px;
+            background: transparent;
+            color: var(--faint);
+            padding: 0;
+            cursor: pointer;
+        }
+
+        .m-edit { border-radius: 50%; border-color: rgba(120, 134, 150, 0.42); }
+        .m-del { border-radius: 6px; border-color: rgba(120, 134, 150, 0.42); }
+
+        .m-edit:hover, .m-del:hover, .m-exp:hover, .m-imp:hover { background: var(--field-hover); color: var(--fg); }
+        .m-edit svg, .m-del svg, .m-exp svg, .m-imp svg { width: 11.5px; height: 11.5px; }
+        .m-del.disabled, .m-edit.disabled { opacity: 0.28; cursor: default; }
+
+        .m-new {
+            width: 100%;
+            display: flex;
+            align-items: center;
+            gap: 7px;
+            height: 34px;
+            margin-top: 4px;
+            padding: 0 9px;
+            border: 0;
+            border-radius: 10px;
+            background: transparent;
+            color: var(--muted);
+            font: 600 12px/1 inherit;
+            cursor: pointer;
+            text-align: left;
+        }
+
+        .m-new:hover { background: var(--field); color: var(--fg); }
+        .m-new svg { width: 13px; height: 13px; }
+
+        .m-upd {
+            margin-top: 6px;
+            border-top: 1px solid var(--line);
+        }
+
+        /* ---------- pills ---------- */
+        .t-pills {
+            display: flex;
+            gap: 3px;
+            overflow-x: auto;
+            scrollbar-width: none;
+            padding: 1px 2px 9px;
+            flex: 0 0 auto;
+        }
+
+        .t-pills::-webkit-scrollbar { display: none; }
+
+        .pill {
+            flex: 0 0 auto;
+            height: 29px;
+            padding: 0 8px;
+            border-radius: 999px;
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            font: 600 11px/1 inherit;
+            color: var(--muted);
+            cursor: pointer;
+            border: 1px solid transparent;
+            background: transparent;
+            transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease;
+            white-space: nowrap;
+        }
+
+        .pill:hover { background: var(--field); color: var(--fg); }
+
+        .pill.active {
+            color: var(--fg);
+            border-color: rgba(255, 255, 255, 0.7);
+            background: rgba(255, 255, 255, 0.46);
+            box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.9), 0 4px 12px rgba(10, 18, 32, 0.10);
+        }
+
+        #it-root[data-theme="dark"] .pill.active {
+            border-color: rgba(255, 255, 255, 0.2);
+            background: rgba(255, 255, 255, 0.14);
+            box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.18), 0 4px 12px rgba(0, 0, 0, 0.2);
+        }
+
+        .pill b { font-weight: 600; font-size: 9.5px; color: var(--faint); }
+        .pill.active b { color: var(--muted); }
+
+        /* ---------- vault chrome + list ---------- */
+        .vault-chrome { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+
+        .t-list {
+            flex: 1;
+            min-height: 0;
+            overflow-y: auto;
+            overflow-x: hidden;
+            padding: 2px 0 6px;
+            scrollbar-width: thin;
+            scrollbar-color: rgba(15, 23, 42, 0.18) transparent;
+        }
+
+        #it-root[data-theme="dark"] .t-list { scrollbar-color: rgba(255, 255, 255, 0.18) transparent; }
+
+        .t-list::-webkit-scrollbar { width: 6px; }
+        .t-list::-webkit-scrollbar-thumb { background: rgba(15, 23, 42, 0.16); border-radius: 10px; }
+        #it-root[data-theme="dark"] .t-list::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.16); }
+
+        .it-empty {
+            margin: auto;
+            text-align: center;
+            color: var(--faint);
+            font-size: 12px;
+            line-height: 1.65;
+            padding: 30px 10px;
+        }
+
+        .it-empty strong { color: var(--fg); display: block; font-size: 13.5px; margin-bottom: 5px; }
+
+        .r {
+            display: flex;
+            align-items: center;
+            gap: 9px;
+            height: 42px;
+            padding: 0 8px 0 7px;
+            border-radius: 12px;
+            cursor: grab;
+            user-select: none;
+            transition: background 0.14s ease;
+            position: relative;
+        }
+
+        .r:hover { background: var(--row-hover); }
+        .r:active { cursor: grabbing; }
+        .r.pinned { background: var(--row-pin); }
+        .r.pinned:hover { background: var(--field-hover); }
+        .r.locked { opacity: 0.5; }
+        .r.locked:hover { background: transparent; }
+
+        .r-ico {
+            width: 28px;
+            height: 28px;
+            flex: 0 0 auto;
+            display: grid;
+            place-items: center;
+            border-radius: 9px;
+            background: rgba(255, 255, 255, 0.28);
+            border: 1px solid rgba(255, 255, 255, 0.38);
+            box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.55);
+        }
+
+        .r-ico svg { width: 15px; height: 15px; }
+
+        .r-ico[data-tone="slate"] { color: #4e5f75; background: rgba(100, 116, 139, 0.15); border-color: rgba(100, 116, 139, 0.20); }
+        .r-ico[data-tone="violet"] { color: #7c3aed; background: rgba(124, 58, 237, 0.14); border-color: rgba(124, 58, 237, 0.16); }
+        .r-ico[data-tone="amber"] { color: #b45309; background: rgba(245, 158, 11, 0.18); border-color: rgba(245, 158, 11, 0.2); }
+        .r-ico[data-tone="orange"] { color: #c2410c; background: rgba(249, 115, 22, 0.15); border-color: rgba(249, 115, 22, 0.18); }
+        .r-ico[data-tone="pink"] { color: #db2777; background: rgba(236, 72, 153, 0.14); border-color: rgba(236, 72, 153, 0.16); }
+        .r-ico[data-tone="teal"] { color: #0f766e; background: rgba(20, 184, 166, 0.14); border-color: rgba(20, 184, 166, 0.16); }
+        .r-ico[data-tone="rose"] { color: #e11d48; background: rgba(225, 29, 72, 0.12); border-color: rgba(225, 29, 72, 0.15); }
+        .r-ico[data-tone="green"] { color: #15803d; background: rgba(22, 163, 74, 0.14); border-color: rgba(22, 163, 74, 0.16); }
+
+        #it-root[data-theme="dark"] .r-ico { border-color: rgba(255, 255, 255, 0.10); box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.10); }
+        #it-root[data-theme="dark"] .r-ico[data-tone="slate"] { background: rgba(148, 163, 184, 0.20); color: #cbd5e1; }
+        #it-root[data-theme="dark"] .r-ico[data-tone="violet"] { background: rgba(124, 58, 237, 0.24); }
+        #it-root[data-theme="dark"] .r-ico[data-tone="amber"] { background: rgba(245, 158, 11, 0.22); color: #fbbf24; }
+        #it-root[data-theme="dark"] .r-ico[data-tone="orange"] { background: rgba(249, 115, 22, 0.22); color: #fb923c; }
+        #it-root[data-theme="dark"] .r-ico[data-tone="pink"] { background: rgba(236, 72, 153, 0.22); color: #f472b6; }
+        #it-root[data-theme="dark"] .r-ico[data-tone="teal"] { background: rgba(20, 184, 166, 0.22); color: #2dd4bf; }
+        #it-root[data-theme="dark"] .r-ico[data-tone="rose"] { background: rgba(225, 29, 72, 0.22); color: #fb7185; }
+        #it-root[data-theme="dark"] .r-ico[data-tone="green"] { background: rgba(22, 163, 74, 0.22); color: #4ade80; }
+
+        .r-main { min-width: 0; flex: 1; display: flex; flex-direction: column; }
+
+        .r-top { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+
+        .r-label {
+            font-size: 12.7px;
+            font-weight: 600;
+            letter-spacing: -0.005em;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .r-tag {
+            font-size: 9px;
+            font-weight: 650;
+            letter-spacing: 0.04em;
+            text-transform: uppercase;
+            color: var(--faint);
+            flex: 0 0 auto;
+        }
+
+        .r-val {
+            margin-top: 2px;
+            font-size: 10.8px;
+            color: var(--faint);
+            letter-spacing: 0.03em;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .r-val.masked { letter-spacing: 0.18em; }
+
+        .r-pin {
+            flex: 0 0 auto;
+            display: grid;
+            place-items: center;
+            color: var(--star);
+            filter: drop-shadow(0 1px 2px rgba(245, 158, 11, 0.3));
+        }
+
+        .r-acts { display: flex; gap: 0; flex: 0 0 auto; opacity: 0; transition: opacity 0.14s ease; }
+        .r:hover .r-acts, .r:focus-within .r-acts { opacity: 1; }
+
+        /* Touch devices have no hover, so keep the row actions visible. */
+        @media (hover: none) {
+            .r-acts { opacity: 1; }
+        }
+
+        .r-acts button {
+            width: 22px;
+            height: 24px;
+            border: 0;
+            border-radius: 7px;
+            background: transparent;
+            color: var(--faint);
+            cursor: pointer;
+            display: grid;
+            place-items: center;
+            padding: 0;
+        }
+
+        .r-acts button:hover { background: var(--field-hover); color: var(--fg); }
+
+        /* ---------- footer ---------- */
+        .it-footer {
+            flex: 0 0 auto;
+            min-height: 74px;
+            padding-top: 8px;
+            border-top: 1px solid var(--line);
+            display: flex;
+            flex-direction: column;
+        }
+
+        .new-btn {
+            height: 32px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
+            border: 1px solid rgba(255, 255, 255, 0.55);
+            border-radius: 11px;
+            background: var(--field);
+            color: var(--fg);
+            font: 650 12px/1 inherit;
+            cursor: pointer;
+            box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.55);
+            transition: background 0.15s ease;
+        }
+
+        .new-btn:hover { background: var(--field-hover); }
+
+        .new-btn svg { width: 13px; height: 13px; }
+
+        #it-root[data-theme="dark"] .new-btn {
+            border-color: rgba(255, 255, 255, 0.14);
+            box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.1);
+        }
+
+        /* ---------- auth / editor ---------- */
+        .it-auth {
+            display: none;
+            flex: 1;
+            min-height: 0;
+            overflow-y: auto;
+            flex-direction: column;
+            gap: 13px;
+            padding: 12px 6px 4px;
+        }
+
+        .it-auth.active { display: flex; }
+
+        .it-auth-icon {
+            width: 54px;
+            height: 54px;
+            margin: 18px auto 2px;
+            display: grid;
+            place-items: center;
+            border-radius: 17px;
+            background: var(--icon-bg);
+            border: 1px solid rgba(255, 255, 255, 0.55);
+            box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.65), 0 10px 24px rgba(10, 18, 32, 0.10);
+            color: var(--accent);
+        }
+
+        #it-root[data-theme="dark"] .it-auth-icon {
+            border-color: rgba(255, 255, 255, 0.14);
+            box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.12), 0 10px 24px rgba(0, 0, 0, 0.24);
+        }
+
+        .it-auth-icon svg { width: 26px; height: 26px; }
+
+        .it-auth h2 {
+            margin: 0;
+            font-size: 19px;
+            font-weight: 750;
+            letter-spacing: -0.02em;
+            text-align: center;
+        }
+
+        .it-sub {
+            margin: 0;
+            text-align: center;
+            color: var(--muted);
+            font-size: 12px;
+            line-height: 1.55;
+        }
+
+        .it-auth-error {
+            min-height: 16px;
+            color: var(--danger);
+            font-size: 11.5px;
+            font-weight: 600;
+            line-height: 1.4;
+        }
+
+        .it-auth-note {
+            color: var(--muted);
+            font-size: 10.5px;
+            line-height: 1.5;
+            text-align: center;
+            margin: 2px 0 0;
+            opacity: 0.9;
+        }
+
+        .it-editor {
+            display: none;
+            flex: 1;
+            min-height: 0;
+            overflow-y: auto;
+            flex-direction: column;
+            gap: 15px;
+            padding: 12px 6px 4px;
+        }
+
+        .it-editor.active { display: flex; }
+
+        /* Scroll stays functional, but the native bar is not painted over the
+           glass. Short trays and very tall forms still scroll by wheel, keys
+           and trackpad. */
+        .it-auth,
+        .it-editor,
+        .it-modal-card {
+            scrollbar-width: none;
+            -ms-overflow-style: none;
+        }
+
+        .it-auth::-webkit-scrollbar,
+        .it-editor::-webkit-scrollbar,
+        .it-modal-card::-webkit-scrollbar {
+            width: 0;
+            height: 0;
+        }
+
+        .it-input-group { display: flex; flex-direction: column; gap: 7px; }
+
+        .it-input-group label {
+            font-size: 10px;
+            font-weight: 800;
+            color: var(--muted);
+            text-transform: uppercase;
+            letter-spacing: 0.06em;
+        }
+
+        .it-pairs { display: flex; flex-direction: column; gap: 14px; }
+
+        .it-pair {
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+            padding-top: 14px;
+            border-top: 1px dashed var(--line);
+        }
+
+        .it-pair:first-child { padding-top: 0; border-top: 0; }
+
+        .pair-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+
+        .pair-rm {
+            width: 20px;
+            height: 20px;
+            display: grid;
+            place-items: center;
+            border: 0;
+            border-radius: 6px;
+            background: transparent;
+            color: var(--faint);
+            padding: 0;
+            cursor: pointer;
+            font: 600 12px/1 inherit;
+        }
+
+        .pair-rm:hover { background: var(--field-hover); color: var(--fg); }
+        .pair-rm.it-hidden, .pair-rm[hidden] { display: none; }
+
+        .add-field {
+            height: 34px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
+            border: 1px dashed rgba(120, 134, 150, 0.55);
+            border-radius: 11px;
+            background: transparent;
+            color: var(--muted);
+            font: 600 11.5px/1 inherit;
+            cursor: pointer;
+            transition: background 0.15s ease, color 0.15s ease;
+        }
+
+        .add-field svg { width: 13px; height: 13px; }
+        .add-field:hover { background: var(--field); color: var(--fg); }
+
+        .it-input {
+            width: 100%;
+            background: var(--field);
+            border: 1px solid rgba(255, 255, 255, 0.42);
+            color: var(--fg);
+            padding: 11px 13px;
+            border-radius: 12px;
+            font-size: 13px;
+            outline: none;
+            box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.42);
+            transition: background 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+        }
+
+        #it-root[data-theme="dark"] .it-input {
+            border-color: rgba(255, 255, 255, 0.14);
+            box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.08);
+        }
+
+        #it-root:not([data-theme="dark"]) .it-input,
+        #it-root:not([data-theme="dark"]) .it-file-row {
+            background: rgba(255, 255, 255, 0.55);
+            border-color: rgba(15, 23, 42, 0.12);
+            box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.7);
+        }
+
+        .it-input::placeholder { color: var(--faint); }
+
+        .it-input:focus {
+            border-color: rgba(91, 107, 128, 0.7);
+            box-shadow: 0 0 0 4px rgba(91, 107, 128, 0.16);
+        }
+
+        textarea.it-input { resize: vertical; min-height: 82px; }
+
+        select.it-input {
+            appearance: none;
+            -webkit-appearance: none;
+            background-image: linear-gradient(45deg, transparent 50%, var(--faint) 50%), linear-gradient(135deg, var(--faint) 50%, transparent 50%);
+            background-position: calc(100% - 15px) 52%, calc(100% - 11px) 52%;
+            background-size: 4px 4px, 4px 4px;
+            background-repeat: no-repeat;
+            padding-right: 30px;
+        }
+
+        select.it-input option { background: #111827; color: #fff; }
+
+        .it-hint { font-size: 10px; color: var(--muted); opacity: 0.9; line-height: 1.45; }
+
+        .it-creds-fields { display: none; flex-direction: column; gap: 15px; }
+        .it-creds-fields.active { display: flex; }
+
+        .it-file-row {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            background: var(--field);
+            border: 1px solid rgba(255, 255, 255, 0.42);
+            border-radius: 12px;
+            padding: 8px 10px;
+        }
+
+        #it-root[data-theme="dark"] .it-file-row { border-color: rgba(255, 255, 255, 0.14); }
+
+        .it-file-btn {
+            border: 1px solid rgba(255, 255, 255, 0.5);
+            background: rgba(255, 255, 255, 0.28);
+            color: var(--fg);
+            border-radius: 9px;
+            padding: 7px 10px;
+            font-size: 11px;
+            font-weight: 700;
+            cursor: pointer;
+            flex: 0 0 auto;
+        }
+
+        .it-file-btn:hover { background: var(--field-hover); }
+
+        .it-file-name {
+            flex: 1;
+            min-width: 0;
+            font-size: 11px;
+            color: var(--muted);
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        .it-file-remove {
+            border: 0;
+            background: transparent;
+            color: var(--muted);
+            cursor: pointer;
+            font-size: 13px;
+            padding: 4px 5px;
+            border-radius: 8px;
+            flex: 0 0 auto;
+        }
+
+        .it-file-remove:hover { color: var(--danger); background: var(--field); }
+
+        .it-btn-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 2px; }
+
+        .it-toggle {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            font-size: 12.5px;
+            font-weight: 600;
+            color: var(--fg);
+            cursor: pointer;
+            user-select: none;
+            padding: 2px;
+        }
+
+        .it-toggle input {
+            position: absolute;
+            width: 0;
+            height: 0;
+            opacity: 0;
+            pointer-events: none;
+        }
+
+        .it-toggle-track {
+            position: relative;
+            flex: 0 0 auto;
+            width: 34px;
+            height: 20px;
+            border-radius: 999px;
+            background: var(--field);
+            border: 1px solid var(--line);
+            transition: background 0.18s ease, border-color 0.18s ease;
+        }
+
+        .it-toggle-track::after {
+            content: "";
+            position: absolute;
+            top: 2px;
+            left: 2px;
+            width: 14px;
+            height: 14px;
+            border-radius: 50%;
+            background: #fff;
+            box-shadow: 0 1px 3px rgba(0, 0, 0, 0.28);
+            transition: transform 0.18s ease;
+        }
+
+        .it-toggle input:checked + .it-toggle-track {
+            background: var(--accent);
+            border-color: transparent;
+        }
+
+        .it-toggle input:checked + .it-toggle-track::after { transform: translateX(14px); }
+
+        .it-toggle input:focus-visible + .it-toggle-track {
+            outline: 2px solid var(--accent);
+            outline-offset: 2px;
+        }
+
+        .it-primary-btn {
+            background: linear-gradient(180deg, #74849a, #5b6b80);
+            color: var(--accent-ink);
+            border: 0;
+            padding: 12px 16px;
+            border-radius: 12px;
+            font-size: 13px;
+            font-weight: 700;
+            cursor: pointer;
+            width: 100%;
+            box-shadow: 0 10px 24px rgba(120, 135, 155, 0.30), inset 0 1px 0 rgba(255, 255, 255, 0.4);
+            transition: filter 0.16s ease, transform 0.16s ease, opacity 0.16s ease;
+        }
+
+        .it-primary-btn:hover:not(:disabled) { filter: brightness(1.06); }
+        .it-primary-btn:disabled { opacity: 0.55; cursor: default; }
+
+        .it-primary-btn.it-secondary {
+            background: var(--field);
+            color: var(--fg);
+            border: 1px solid rgba(255, 255, 255, 0.46);
+            box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.5);
+        }
+
+        #it-root[data-theme="dark"] .it-primary-btn.it-secondary {
+            border-color: rgba(255, 255, 255, 0.14);
+            box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.1);
+        }
+
+        #it-root[data-theme="dark"] .it-primary-btn:not(.it-secondary) {
+            background: linear-gradient(180deg, #b7c4d4, #a3b2c4);
+            color: #10151d;
+            box-shadow: 0 10px 24px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.5);
+        }
+
+        .it-linkbtn {
+            border: 0;
+            background: transparent;
+            color: var(--accent);
+            font-size: 11px;
+            font-weight: 650;
+            cursor: pointer;
+            padding: 4px 2px;
+            text-align: left;
+        }
+
+        .it-linkbtn:hover { text-decoration: underline; }
+
+        /* ---------- handle ---------- */
+        .handle {
+            position: fixed;
+            top: 50%;
+            right: 14px;
+            transform: translateY(-50%);
+            z-index: 55;
+            width: 34px;
+            height: 92px;
+            border-radius: 17px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 5px;
+            color: var(--fg);
+            cursor: pointer;
+            pointer-events: auto;
+            appearance: none;
+            -webkit-appearance: none;
+            border: 0;
+            padding: 0;
+            background: transparent;
+            transition: transform 0.28s ease, opacity 0.2s ease;
+        }
+
+        .handle .h-ico { display: grid; place-items: center; }
+        .handle .h-ico svg { width: 17px; height: 17px; }
+
+        .handle .h-txt {
+            writing-mode: vertical-rl;
+            font: 650 9px/1 inherit;
+            letter-spacing: 0.14em;
+            color: var(--muted);
+        }
+
+        .handle:hover { transform: translateY(-50%) translateX(-2px); }
+
+        .handle.hidden {
+            opacity: 0;
+            pointer-events: none;
+            transform: translateY(-50%) translateX(22px);
+        }
+
+        /* ---------- drag ghost ---------- */
+        #it-root.it-dragging #it-tray { opacity: 0.78; }
+
+        .ghost {
+            position: fixed;
+            left: 0;
+            top: 0;
+            z-index: 200;
+            width: 216px;
+            height: 46px;
+            border-radius: 23px;
+            display: none;
+            align-items: center;
+            gap: 9px;
+            padding: 0 14px 0 10px;
+            color: var(--fg);
+            pointer-events: none;
+            will-change: left, top;
+        }
+
+        .ghost.show { display: flex; }
+        .ghost .r-ico { width: 28px; height: 28px; }
+        .ghost .g-label { font: 650 12.5px/1 inherit; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 118px; }
+        .ghost .g-val { margin-left: auto; font: 10px/1 inherit; color: var(--faint); letter-spacing: 0.14em; white-space: nowrap; }
+
+        /* ---------- modal ---------- */
+        .it-modal {
+            position: fixed;
+            inset: 0;
+            z-index: 2147483647;
+            background: rgba(6, 10, 18, 0.38);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 20px;
+            pointer-events: auto;
+        }
+
+        .it-modal-card {
+            width: min(330px, calc(100vw - 40px));
+            max-height: calc(100vh - 32px);
+            max-height: calc(100dvh - 32px);
+            overflow-y: auto;
+            background: transparent;
+            border-radius: 24px;
+            padding: 20px;
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+        }
+
+        .it-modal-card h3 { margin: 0; font-size: 16px; font-weight: 750; letter-spacing: -0.01em; }
+        .it-modal-card p { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
+        .it-modal-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 4px; }
+
+        /* ---------- toast ---------- */
+        .it-toast {
+            position: fixed;
+            left: 50%;
+            bottom: 28px;
+            transform: translateX(-50%) translateY(10px);
+            max-width: min(340px, calc(100vw - 40px));
+            padding: 11px 16px;
+            border-radius: 100px;
+            background: rgba(10, 12, 18, 0.92);
+            border: 1px solid rgba(255, 255, 255, 0.14);
+            box-shadow: 0 18px 50px rgba(0, 0, 0, 0.55);
+            color: #fff;
+            font-size: 12px;
+            font-weight: 650;
+            text-align: center;
+            z-index: 2147483647;
+            pointer-events: none;
+            opacity: 0;
+            transition: opacity 0.2s ease, transform 0.2s ease;
+        }
+
+        .it-toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+        .it-toast.error { border-color: rgba(248, 113, 113, 0.5); color: #fecaca; }
+        .it-toast.success { border-color: rgba(74, 222, 128, 0.4); color: #dcfce7; }
+
+        /* ---------- responsive ---------- */
+        /* Below 620 px the free-floating tray would cover most of the page, so
+           it docks to the bottom with side margins. Geometry is restored when
+           the viewport widens again. */
+        .tray.it-compact {
+            top: auto;
+            bottom: 12px;
+            left: 12px;
+            right: 12px;
+            width: auto;
+            height: 560px;
+            height: min(560px, calc(100dvh - 24px));
+            max-height: calc(100vh - 24px);
+            max-height: calc(100dvh - 24px);
+        }
+
+        .tray.it-compact .rz { display: none; }
+
+        @media (max-width: 1100px) {
+            .tray { width: 300px; top: 10px; bottom: 10px; right: 10px; border-radius: 26px; }
+            .handle { right: 10px; }
+            .ghost { width: 200px; }
+            .ghost .g-label { max-width: 104px; }
+        }
+
+        @media (max-width: 520px) {
+            .tray { width: calc(100vw - 20px); }
+        }
+
+        @media (max-width: 380px) {
+            .tray.it-compact .t-title { display: none; }
+        }
+    `;
+
+    const HTML_TEMPLATE = `
+        <div id="it-root" data-theme="light">
+            <span id="it-scheme-probe" aria-hidden="true"></span>
+            <button id="it-pill" class="handle hidden" type="button" title="Open Infotray (Alt+I)" aria-label="Open Infotray">
+                <span class="h-ico" data-ico="shield"></span>
+                <span class="h-txt">INFO</span>
+            </button>
+
+            <aside id="it-tray" class="tray closed" tabindex="-1" aria-label="Infotray vault">
+                <span class="rz rz-n" aria-hidden="true"></span>
+                <span class="rz rz-s" aria-hidden="true"></span>
+                <span class="rz rz-e" aria-hidden="true"></span>
+                <span class="rz rz-w" aria-hidden="true"></span>
+                <span class="rz rz-nw" aria-hidden="true"></span>
+                <span class="rz rz-ne" aria-hidden="true"></span>
+                <span class="rz rz-sw" aria-hidden="true"></span>
+                <span class="rz rz-se" aria-hidden="true"></span>
+                <div class="t-head" id="it-drag-header">
+                    <div class="t-logo" id="it-logo" data-ico="shield" aria-hidden="true"></div>
+                    <div class="t-title">
+                        <b>Infotray</b>
+                    </div>
+                    <div class="t-actions">
+                        <button type="button" class="icon-btn" id="it-theme" title="Toggle light / dark" aria-label="Toggle theme"></button>
+                        <button type="button" class="icon-btn" id="it-undo" title="Undo" aria-label="Undo" data-ico="undo" disabled></button>
+                        <button type="button" class="lock-mini" id="it-lock" title="Lock vault" aria-label="Lock vault" data-ico="lock"></button>
+                        <button type="button" class="profile-btn" id="it-profile-btn" title="Profiles" aria-label="Profiles" data-ico="user"></button>
+                        <button type="button" class="icon-btn" id="it-minimize" title="Close" aria-label="Close" data-ico="x"></button>
+                    </div>
+                </div>
+
+                <div id="it-auth-view" class="it-auth">
+                    <div class="it-auth-icon" id="it-auth-icon" data-ico="lock"></div>
+                    <h2 id="it-auth-title">Unlock vault</h2>
+                    <p class="it-sub" id="it-auth-sub"></p>
+                    <div class="it-input-group">
+                        <label for="it-auth-pass">Master password</label>
+                        <input type="password" id="it-auth-pass" class="it-input" autocomplete="current-password" spellcheck="false" />
+                    </div>
+                    <div class="it-input-group" id="it-auth-confirm-group" hidden>
+                        <label for="it-auth-confirm">Confirm password</label>
+                        <input type="password" id="it-auth-confirm" class="it-input" autocomplete="new-password" spellcheck="false" />
+                    </div>
+                    <div class="it-auth-error" id="it-auth-error" role="alert"></div>
+                    <button type="button" class="it-primary-btn" id="it-auth-submit">Unlock</button>
+                    <button type="button" class="it-linkbtn" id="it-auth-import">Import encrypted backup…</button>
+                    <p class="it-auth-note">AES-GCM via WebCrypto. Your master password is never stored. The vault auto-locks after 5 minutes of inactivity.</p>
+                </div>
+
+                <div id="it-vault-chrome" class="vault-chrome">
+                    <div class="t-pills" id="it-tabs-container"></div>
+                    <div id="it-vault-view" class="t-list"></div>
+
+                    <div class="it-footer" id="it-footer">
+                        <button type="button" class="new-btn" id="it-add-new-btn"><span data-ico="plus" aria-hidden="true"></span>New field</button>
+                    </div>
+                </div>
+
+                <div id="it-editor-view" class="it-editor">
+                    <div id="it-pairs" class="it-pairs"></div>
+
+                    <button type="button" class="add-field" id="it-add-field"><span data-ico="plus" aria-hidden="true"></span>Add field</button>
+
+                    <div class="it-auth-error" id="it-editor-error" role="alert"></div>
+
+                    <div class="it-btn-row">
+                        <button type="button" class="it-primary-btn it-secondary" id="it-cancel-btn">Cancel</button>
+                        <button type="button" class="it-primary-btn" id="it-submit-btn">Save field</button>
+                    </div>
+                </div>
+            </aside>
+
+            <div id="it-profile-menu" class="menu" hidden></div>
+
+            <div id="it-ghost" class="ghost" aria-hidden="true">
+                <span class="r-ico" id="it-ghost-ico" data-tone="slate"></span>
+                <span class="g-label" id="it-ghost-label">Field</span>
+                <span class="g-val" id="it-ghost-value">••••••</span>
+            </div>
+
+            <div id="it-modal" class="it-modal" hidden>
+                <div class="it-modal-card" role="dialog" aria-modal="true" aria-labelledby="it-modal-title" aria-describedby="it-modal-msg">
+                    <h3 id="it-modal-title"></h3>
+                    <p id="it-modal-msg"></p>
+                    <input type="text" id="it-modal-input" class="it-input it-hidden" />
+                    <div class="it-modal-actions">
+                        <button type="button" class="it-primary-btn it-secondary" id="it-modal-cancel">Cancel</button>
+                        <button type="button" class="it-primary-btn" id="it-modal-ok">OK</button>
+                    </div>
+                </div>
+            </div>
+
+            <div id="it-toast" class="it-toast" role="status"></div>
+            <input type="file" id="it-import-file" class="it-hidden" accept="application/json,.json" />
+            <input type="file" id="it-profile-import-file" class="it-hidden" accept="application/json,.json" />
+        </div>
+    `;
+
+    /* ------------------------------------------------------------------ */
+    /* UI                                                                  */
+    /* ------------------------------------------------------------------ */
+
+    function mountUI() {
+        const host = document.createElement('div');
+        host.style.cssText = [
+            'all: initial !important',
+            'position: fixed !important',
+            'top: 0 !important',
+            'left: 0 !important',
+            'width: 0 !important',
+            'height: 0 !important',
+            'overflow: visible !important',
+            'z-index: 2147483647 !important',
+            'pointer-events: auto !important',
+            'display: block !important'
+        ].join('; ');
+
+        const shadow = host.attachShadow({ mode: 'closed' });
+        shadow.innerHTML = HTML_TEMPLATE;
+
+        let usedAdoptedSheet = false;
+        try {
+            const sheet = new CSSStyleSheet();
+            sheet.replaceSync(CSS_TEXT);
+            shadow.adoptedStyleSheets = [sheet];
+            usedAdoptedSheet = true;
+        } catch (_) {
+            usedAdoptedSheet = false;
+        }
+
+        if (!usedAdoptedSheet) {
+            const style = document.createElement('style');
+            style.textContent = CSS_TEXT;
+            shadow.appendChild(style);
+        }
+
+        document.documentElement.appendChild(host);
+
+        return { host, shadow };
+    }
+
+    let vault = null;
+    let activeProfileId = null;
+    let savedActiveProfileId = null;
+    let currentTab = 'all';
+    let editingIndex = -1;
+    let undoStack = [];
+    let isOpen = false;
+    let idleTimer = null;
+    let lastActivity = Date.now();
+    let lastSessionTouch = 0;
+    let authMode = 'locked';
+    let authBusy = false;
+    let fillResultSession = null;
+
+    let pendingDrag = null;
+    let dragMoveHandler = null;
+    let dragUpHandler = null;
+    let dragKeyHandler = null;
+    let preventSelectionHandler = null;
+
+    const approvedDropHosts = new Set();
+    let dropPromptOpen = false;
+
+    let modalResolver = null;
+    let modalMode = 'confirm';
+    let modalReturnFocus = null;
+
+    function initUI() {
+        const mounted = mountUI();
+        const shadow = mounted.shadow;
+
+        const byId = (id) => shadow.getElementById(id);
+
+        const root = byId('it-root');
+        const tray = byId('it-tray');
+        const header = byId('it-drag-header');
+        const logo = byId('it-logo');
+        const pill = byId('it-pill');
+        const ghost = byId('it-ghost');
+        const ghostIcon = byId('it-ghost-ico');
+        const ghostLabel = byId('it-ghost-label');
+        const ghostValue = byId('it-ghost-value');
+        const authView = byId('it-auth-view');
+        const vaultChrome = byId('it-vault-chrome');
+        const vaultView = byId('it-vault-view');
+        const editorView = byId('it-editor-view');
+        const footer = byId('it-footer');
+        const tabsContainer = byId('it-tabs-container');
+        const themeButton = byId('it-theme');
+
+        const authTitle = byId('it-auth-title');
+        const authSub = byId('it-auth-sub');
+        const authIcon = byId('it-auth-icon');
+        const authPass = byId('it-auth-pass');
+        const authConfirm = byId('it-auth-confirm');
+        const authConfirmGroup = byId('it-auth-confirm-group');
+        const authError = byId('it-auth-error');
+        const authSubmit = byId('it-auth-submit');
+        const authImport = byId('it-auth-import');
+
+        const profileButton = byId('it-profile-btn');
+        const profileMenu = byId('it-profile-menu');
+        const profileImportFile = byId('it-profile-import-file');
+
+        const undoButton = byId('it-undo');
+        const lockButton = byId('it-lock');
+        const minimizeButton = byId('it-minimize');
+
+        const cancelButton = byId('it-cancel-btn');
+        const submitButton = byId('it-submit-btn');
+        const addButton = byId('it-add-new-btn');
+
+        const pairsContainer = byId('it-pairs');
+        const addFieldButton = byId('it-add-field');
+        const editorError = byId('it-editor-error');
+
+        const importFile = byId('it-import-file');
+
+        const toast = byId('it-toast');
+        const modal = byId('it-modal');
+        const modalCard = shadow.querySelector('.it-modal-card');
+        const modalTitle = byId('it-modal-title');
+        const modalMessage = byId('it-modal-msg');
+        const modalInput = byId('it-modal-input');
+        const modalCancel = byId('it-modal-cancel');
+        const modalOk = byId('it-modal-ok');
+
+        let toastTimer = null;
+
+        /* -------------------------------------------------------------- */
+        /* tray geometry: free move, 8-side resize, persistence           */
+        /* -------------------------------------------------------------- */
+
+        const GEOMETRY_KEY = 'infotray_tray_geom_v1';
+        const MIN_TRAY_W = 260;
+        const MIN_TRAY_H = 220;
+        const COMPACT_MAX_WIDTH = 620;
+        const EDGE_GAP = 8;
+        const DRAG_THRESHOLD = 3;
+
+        let trayGeometry = null;
+        let trayGeometryPromise = null;
+        let geometryPersistTimer = null;
+        let geometryFitFrame = 0;
+        let trayDrag = null;
+        let trayResize = null;
+
+        function isCompactViewport() {
+            return window.innerWidth <= COMPACT_MAX_WIDTH;
+        }
+
+        function clearGeometryStyles() {
+            ['left', 'top', 'right', 'bottom', 'width', 'height'].forEach((prop) => {
+                tray.style.removeProperty(prop);
+            });
+        }
+
+        function normalizeGeometry(raw) {
+            if (!raw || typeof raw !== 'object') return null;
+            const left = Math.round(Number(raw.left));
+            const top = Math.round(Number(raw.top));
+            const w = Math.round(Number(raw.w));
+            const h = Math.round(Number(raw.h));
+            if (![left, top, w, h].every((value) => Number.isFinite(value))) return null;
+            if (w <= 0 || h <= 0) return null;
+            return { left, top, w, h };
+        }
+
+        function applyTrayGeometry() {
+            if (!tray || !tray.isConnected) return;
+
+            if (isCompactViewport()) {
+                tray.classList.add('it-compact');
+                clearGeometryStyles();
+                return;
+            }
+
+            tray.classList.remove('it-compact');
+
+            if (!trayGeometry) {
+                clearGeometryStyles();
+                return;
+            }
+
+            const vw = window.innerWidth;
+            const vh = window.innerHeight;
+            const maxW = Math.max(1, vw - EDGE_GAP * 2);
+            const maxH = Math.max(1, vh - EDGE_GAP * 2);
+            const w = Math.min(Math.max(MIN_TRAY_W, trayGeometry.w), maxW);
+            const h = Math.min(Math.max(MIN_TRAY_H, trayGeometry.h), maxH);
+            const left = Math.min(Math.max(EDGE_GAP, trayGeometry.left), Math.max(EDGE_GAP, vw - w - EDGE_GAP));
+            const top = Math.min(Math.max(EDGE_GAP, trayGeometry.top), Math.max(EDGE_GAP, vh - h - EDGE_GAP));
+
+            tray.style.left = Math.round(left) + 'px';
+            tray.style.top = Math.round(top) + 'px';
+            tray.style.width = Math.round(w) + 'px';
+            tray.style.height = Math.round(h) + 'px';
+            tray.style.right = 'auto';
+            tray.style.bottom = 'auto';
+        }
+
+        function persistTrayGeometry() {
+            if (!trayGeometry) return;
+            if (geometryPersistTimer) clearTimeout(geometryPersistTimer);
+            geometryPersistTimer = setTimeout(() => {
+                geometryPersistTimer = null;
+                try {
+                    chrome.storage.local.set({ [GEOMETRY_KEY]: trayGeometry });
+                } catch (_) {
+                    /* storage unavailable */
+                }
+            }, 120);
+        }
+
+        function saveTrayGeometry() {
+            if (!tray || !tray.isConnected || isCompactViewport()) return;
+            const rect = tray.getBoundingClientRect();
+            const next = normalizeGeometry({
+                left: rect.left, top: rect.top, w: rect.width, h: rect.height
+            });
+            if (!next) return;
+            trayGeometry = next;
+            persistTrayGeometry();
+        }
+
+        function loadTrayGeometry() {
+            if (trayGeometryPromise) return trayGeometryPromise;
+            trayGeometryPromise = new Promise((resolve) => {
+                try {
+                    chrome.storage.local.get([GEOMETRY_KEY], (items) => {
+                        trayGeometry = normalizeGeometry(items && items[GEOMETRY_KEY]);
+                        applyTrayGeometry();
+                        resolve();
+                    });
+                } catch (_) {
+                    resolve();
+                }
+            });
+            return trayGeometryPromise;
+        }
+
+        function scheduleGeometryFit() {
+            if (geometryFitFrame) return;
+            geometryFitFrame = requestAnimationFrame(() => {
+                geometryFitFrame = 0;
+                if (trayDrag || trayResize) return;
+                applyTrayGeometry();
+            });
+        }
+
+        function canStartTrayDrag(event) {
+            if (!isOpen || event.button !== 0 || event.isPrimary === false) return false;
+            if (isCompactViewport()) return false;
+            const target = event.target;
+            if (!target || typeof target.closest !== 'function') return false;
+            if (target.closest('.rz, button, a, input, select, textarea, label, [contenteditable="true"], [draggable="true"], .r, .pill, .t-pills, .menu')) return false;
+            if (event.pointerType && event.pointerType !== 'mouse' && !target.closest('.t-head')) return false;
+            return true;
+        }
+
+        function onTrayPointerDown(event) {
+            if (trayDrag || trayResize) return;
+            if (!canStartTrayDrag(event)) return;
+
+            const rect = tray.getBoundingClientRect();
+            trayDrag = {
+                pointerId: event.pointerId,
+                startX: event.clientX,
+                startY: event.clientY,
+                left: rect.left,
+                top: rect.top,
+                w: rect.width,
+                h: rect.height,
+                moved: false
+            };
+
+            try { tray.setPointerCapture(event.pointerId); } catch (_) { /* ignore */ }
+            root.classList.add('it-gesture');
+            tray.classList.add('it-moving');
+            document.addEventListener('pointermove', onTrayPointerMove, { passive: false });
+            document.addEventListener('pointerup', onTrayPointerUp, true);
+            document.addEventListener('pointercancel', onTrayPointerUp, true);
+            event.preventDefault();
+        }
+
+        function onTrayPointerMove(event) {
+            if (!trayDrag) return;
+            if (event.pointerId !== trayDrag.pointerId) return;
+
+            const dx = event.clientX - trayDrag.startX;
+            const dy = event.clientY - trayDrag.startY;
+
+            if (!trayDrag.moved) {
+                if (Math.abs(dx) + Math.abs(dy) < DRAG_THRESHOLD) {
+                    event.preventDefault();
+                    return;
+                }
+                trayDrag.moved = true;
+            }
+
+            const vw = window.innerWidth;
+            const vh = window.innerHeight;
+            const w = Math.min(trayDrag.w, Math.max(1, vw - EDGE_GAP * 2));
+            const h = Math.min(trayDrag.h, Math.max(1, vh - EDGE_GAP * 2));
+            const maxLeft = Math.max(0, vw - w - EDGE_GAP);
+            const maxTop = Math.max(0, vh - h - EDGE_GAP);
+            const left = Math.min(Math.max(EDGE_GAP, trayDrag.left + dx), Math.max(EDGE_GAP, maxLeft));
+            const top = Math.min(Math.max(EDGE_GAP, trayDrag.top + dy), Math.max(EDGE_GAP, maxTop));
+
+            tray.style.left = Math.round(left) + 'px';
+            tray.style.top = Math.round(top) + 'px';
+            tray.style.width = Math.round(w) + 'px';
+            tray.style.height = Math.round(h) + 'px';
+            tray.style.right = 'auto';
+            tray.style.bottom = 'auto';
+            event.preventDefault();
+        }
+
+        function onTrayPointerUp(event) {
+            if (!trayDrag) return;
+            if (event && event.pointerId !== undefined && event.pointerId !== trayDrag.pointerId) return;
+
+            const moved = trayDrag.moved;
+            const pointerId = trayDrag.pointerId;
+            trayDrag = null;
+
+            document.removeEventListener('pointermove', onTrayPointerMove, { passive: false });
+            document.removeEventListener('pointerup', onTrayPointerUp, true);
+            document.removeEventListener('pointercancel', onTrayPointerUp, true);
+            root.classList.remove('it-gesture');
+            tray.classList.remove('it-moving');
+            try { tray.releasePointerCapture(pointerId); } catch (_) { /* ignore */ }
+
+            if (moved) saveTrayGeometry();
+        }
+
+        function resizeDirection(handle) {
+            let dir = '';
+            const cls = handle.classList;
+            if (cls.contains('rz-n') || cls.contains('rz-nw') || cls.contains('rz-ne')) dir += 'n';
+            if (cls.contains('rz-s') || cls.contains('rz-sw') || cls.contains('rz-se')) dir += 's';
+            if (cls.contains('rz-e') || cls.contains('rz-ne') || cls.contains('rz-se')) dir += 'e';
+            if (cls.contains('rz-w') || cls.contains('rz-nw') || cls.contains('rz-sw')) dir += 'w';
+            return dir;
+        }
+
+        function onTrayResizeDown(event) {
+            if (trayDrag || trayResize || !isOpen || isCompactViewport()) return;
+            if (event.button !== 0 || event.isPrimary === false) return;
+
+            const dir = resizeDirection(event.currentTarget);
+            if (!dir) return;
+
+            const rect = tray.getBoundingClientRect();
+            trayResize = {
+                pointerId: event.pointerId,
+                dir,
+                startX: event.clientX,
+                startY: event.clientY,
+                left: rect.left,
+                top: rect.top,
+                w: rect.width,
+                h: rect.height,
+                moved: false
+            };
+
+            try { event.currentTarget.setPointerCapture(event.pointerId); } catch (_) { /* ignore */ }
+            root.classList.add('it-gesture');
+            tray.classList.add('it-resizing');
+            document.addEventListener('pointermove', onTrayResizeMove, { passive: false });
+            document.addEventListener('pointerup', onTrayResizeUp, true);
+            document.addEventListener('pointercancel', onTrayResizeUp, true);
+            event.preventDefault();
+            event.stopPropagation();
+        }
+
+        function onTrayResizeMove(event) {
+            if (!trayResize) return;
+            if (event.pointerId !== trayResize.pointerId) return;
+
+            const dx = event.clientX - trayResize.startX;
+            const dy = event.clientY - trayResize.startY;
+
+            if (!trayResize.moved) {
+                if (Math.abs(dx) + Math.abs(dy) < 2) {
+                    event.preventDefault();
+                    return;
+                }
+                trayResize.moved = true;
+            }
+
+            const vw = window.innerWidth;
+            const vh = window.innerHeight;
+            const maxRight = vw - EDGE_GAP;
+            const maxBottom = vh - EDGE_GAP;
+            const start = trayResize;
+            let left = start.left;
+            let top = start.top;
+            let w = start.w;
+            let h = start.h;
+
+            if (start.dir.indexOf('e') !== -1) {
+                w = Math.max(MIN_TRAY_W, Math.min(start.w + dx, maxRight - start.left));
+            }
+            if (start.dir.indexOf('s') !== -1) {
+                h = Math.max(MIN_TRAY_H, Math.min(start.h + dy, maxBottom - start.top));
+            }
+            if (start.dir.indexOf('w') !== -1) {
+                const right = start.left + start.w;
+                w = Math.max(MIN_TRAY_W, Math.min(start.w - dx, right - EDGE_GAP));
+                left = right - w;
+            }
+            if (start.dir.indexOf('n') !== -1) {
+                const bottom = start.top + start.h;
+                h = Math.max(MIN_TRAY_H, Math.min(start.h - dy, bottom - EDGE_GAP));
+                top = bottom - h;
+            }
+
+            if (left + w > maxRight) w = Math.max(MIN_TRAY_W, maxRight - left);
+            if (top + h > maxBottom) h = Math.max(MIN_TRAY_H, maxBottom - top);
+            if (left < EDGE_GAP) left = EDGE_GAP;
+            if (top < EDGE_GAP) top = EDGE_GAP;
+
+            tray.style.left = Math.round(left) + 'px';
+            tray.style.top = Math.round(top) + 'px';
+            tray.style.width = Math.round(w) + 'px';
+            tray.style.height = Math.round(h) + 'px';
+            tray.style.right = 'auto';
+            tray.style.bottom = 'auto';
+            event.preventDefault();
+        }
+
+        function onTrayResizeUp(event) {
+            if (!trayResize) return;
+            if (event && event.pointerId !== undefined && event.pointerId !== trayResize.pointerId) return;
+
+            const moved = trayResize.moved;
+            const pointerId = trayResize.pointerId;
+            trayResize = null;
+
+            document.removeEventListener('pointermove', onTrayResizeMove, { passive: false });
+            document.removeEventListener('pointerup', onTrayResizeUp, true);
+            document.removeEventListener('pointercancel', onTrayResizeUp, true);
+            root.classList.remove('it-gesture');
+            tray.classList.remove('it-resizing');
+            try { tray.releasePointerCapture(pointerId); } catch (_) { /* ignore */ }
+
+            if (moved) saveTrayGeometry();
+        }
+
+        function cancelTrayGesture() {
+            if (trayDrag) onTrayPointerUp(null);
+            if (trayResize) onTrayResizeUp(null);
+        }
+
+        function wireTrayGeometry() {
+            applyTrayGeometry();
+            tray.addEventListener('pointerdown', onTrayPointerDown);
+            tray.querySelectorAll('.rz').forEach((handle) => {
+                handle.addEventListener('pointerdown', onTrayResizeDown);
+            });
+            window.addEventListener('resize', scheduleGeometryFit, { passive: true });
+            if (window.visualViewport) {
+                window.visualViewport.addEventListener('resize', scheduleGeometryFit, { passive: true });
+            }
+            loadTrayGeometry();
+        }
+
+        /* -------------------------------------------------------------- */
+        /* theme + liquid glass                                           */
+        /* -------------------------------------------------------------- */
+
+        let themePref = 'auto';
+        let resolvedTheme = (typeof window.matchMedia === 'function' &&
+            window.matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light';
+        let revealValues = false;
+
+        const glassInstances = new Map();
+        const themeQuery = typeof window.matchMedia === 'function'
+            ? window.matchMedia('(prefers-color-scheme: dark)')
+            : null;
+
+        /*
+         * In an isolated content-script world matchMedia can report the wrong
+         * scheme (Chromium bug), so the shadow DOM carries a zero-size CSS
+         * probe whose colour flips with the OS preference. Reading it is the
+         * most reliable way to follow the system theme on every browser.
+         */
+        function detectTheme() {
+            try {
+                const probe = shadow && shadow.getElementById('it-scheme-probe');
+                if (probe) {
+                    const color = getComputedStyle(probe).color || '';
+                    if (color.indexOf('44') !== -1 || color.indexOf('55') !== -1) return 'dark';
+                    if (color.indexOf('11') !== -1) return 'light';
+                }
+            } catch (_) {
+                /* fall through to matchMedia */
+            }
+            if (themeQuery && typeof themeQuery.matches === 'boolean') {
+                return themeQuery.matches ? 'dark' : 'light';
+            }
+            return 'light';
+        }
+
+        function tint(light, dark) {
+            return resolvedTheme === 'dark' ? dark : light;
+        }
+
+        function trayGlassOptions() {
+            return {
+                profile: 'panel', variant: 'regular', preset: 'vivid', quality: 'high',
+                radius: 28, thickness: 90, refraction: 64, chromaticAberration: 0.07,
+                blur: 22, saturation: resolvedTheme === 'dark' ? 122 : 128,
+                specularIntensity: 0.95,
+                tint: tint('rgba(255, 255, 255, 0.46)', 'rgba(18, 22, 30, 0.52)'),
+                scheme: resolvedTheme, root: shadow
+            };
+        }
+
+        function handleGlassOptions() {
+            return {
+                profile: 'control', variant: 'regular', preset: 'vivid', quality: 'high',
+                radius: 17, thickness: 38, refraction: 30, chromaticAberration: 0.06,
+                blur: 10, saturation: 150, specularIntensity: 0.9,
+                tint: tint('rgba(255, 255, 255, 0.34)', 'rgba(18, 22, 30, 0.44)'),
+                scheme: resolvedTheme, root: shadow
+            };
+        }
+
+        function ghostGlassOptions() {
+            return {
+                profile: 'control', variant: 'regular', preset: 'vivid', quality: 'high',
+                radius: 23, thickness: 44, refraction: 32, chromaticAberration: 0.07,
+                blur: 10, saturation: 150, specularIntensity: 0.98,
+                tint: tint('rgba(255, 255, 255, 0.40)', 'rgba(18, 22, 30, 0.50)'),
+                scheme: resolvedTheme, root: shadow
+            };
+        }
+
+        function modalGlassOptions() {
+            return {
+                profile: 'card', variant: 'regular', preset: 'vivid', quality: 'high',
+                radius: 24, thickness: 58, refraction: 40, chromaticAberration: 0.05,
+                blur: 16, saturation: 140, specularIntensity: 0.82,
+                tint: tint('rgba(255, 255, 255, 0.52)', 'rgba(18, 22, 30, 0.54)'),
+                scheme: resolvedTheme, root: shadow
+            };
+        }
+
+        function glassFor(element, options) {
+            const Ctor = window.LiquidGlass && window.LiquidGlass.LiquidGlass;
+            if (!Ctor || !element) return null;
+
+            if (glassInstances.has(element)) {
+                const existing = glassInstances.get(element);
+                if (existing) existing.update(options);
+                return existing;
+            }
+
+            try {
+                const instance = new Ctor(element, options);
+                glassInstances.set(element, instance);
+                return instance;
+            } catch (error) {
+                console.warn('[Infotray] Liquid glass unavailable:', error);
+                return null;
+            }
+        }
+
+        function buildGlass() {
+            glassFor(tray, trayGlassOptions());
+            glassFor(pill, handleGlassOptions());
+            if (glassInstances.has(ghost)) glassFor(ghost, ghostGlassOptions());
+            if (glassInstances.has(modalCard)) glassFor(modalCard, modalGlassOptions());
+        }
+
+        function ensureGhostGlass() {
+            if (!ghost.classList.contains('show')) return;
+            if (glassInstances.has(ghost)) {
+                glassFor(ghost, ghostGlassOptions());
+                return;
+            }
+            requestAnimationFrame(() => {
+                if (!ghost.classList.contains('show')) return;
+                glassFor(ghost, ghostGlassOptions());
+            });
+        }
+
+        function ensureModalGlass() {
+            if (modal.hidden) return;
+            requestAnimationFrame(() => {
+                if (modal.hidden) return;
+                glassFor(modalCard, modalGlassOptions());
+            });
+        }
+
+        function applyTheme() {
+            root.setAttribute('data-theme', resolvedTheme);
+            themeButton.innerHTML = iconSvg(resolvedTheme === 'dark' ? 'sun' : 'moon');
+            themeButton.title = resolvedTheme === 'dark' ? 'Switch to light' : 'Switch to dark';
+            buildGlass();
+        }
+
+        function setThemePreference(pref, persist) {
+            themePref = pref === 'dark' ? 'dark' : (pref === 'light' ? 'light' : 'auto');
+            resolvedTheme = themePref === 'auto'
+                ? detectTheme()
+                : themePref;
+            applyTheme();
+            if (persist) {
+                try {
+                    chrome.storage.local.set({ [THEME_KEY]: themePref });
+                } catch (_) {
+                    /* ignore */
+                }
+            }
+        }
+
+        function cycleTheme() {
+            setThemePreference(resolvedTheme === 'dark' ? 'light' : 'dark', true);
+        }
+
+        // Reveal state lives on the row action buttons, so there is no global
+        // toolbar toggle to keep in sync any more.
+        function syncReveal() {}
+
+        if (themeQuery) {
+            const onScheme = () => {
+                if (themePref !== 'auto') return;
+                resolvedTheme = themeQuery.matches ? 'dark' : 'light';
+                applyTheme();
+            };
+            if (typeof themeQuery.addEventListener === 'function') themeQuery.addEventListener('change', onScheme);
+            else if (typeof themeQuery.addListener === 'function') themeQuery.addListener(onScheme);
+        }
+
+        /* -------------------------------------------------------------- */
+        /* view helpers                                                   */
+        /* -------------------------------------------------------------- */
+
+        function activeProfile() {
+            if (!vault) return null;
+            return vault.profiles.find((profile) => profile.id === activeProfileId) || vault.profiles[0] || null;
+        }
+
+        function setView(view) {
+            const isAuth = view === 'auth';
+            const isEditor = view === 'editor';
+
+            authView.classList.toggle('active', isAuth);
+            vaultChrome.style.display = view === 'vault' ? 'flex' : 'none';
+            editorView.classList.toggle('active', isEditor);
+            footer.style.display = view === 'vault' ? 'flex' : 'none';
+            tabsContainer.style.display = view === 'vault' ? 'flex' : 'none';
+
+            profileButton.hidden = !vault || isAuth;
+            lockButton.disabled = !vault;
+            if (isAuth) closeProfileMenu();
+
+            if (view === 'vault') {
+                renderTabs();
+                if (isOpen) requestAnimationFrame(settleTrayFocus);
+            }
+        }
+
+        function showToast(message, kind) {
+            toast.textContent = String(message || '');
+            toast.className = 'it-toast show' + (kind ? ' ' + kind : '');
+            if (toastTimer) clearTimeout(toastTimer);
+            toastTimer = setTimeout(() => {
+                toast.className = 'it-toast' + (kind ? ' ' + kind : '');
+            }, 2800);
+        }
+
+        function showAuthError(message) {
+            authError.textContent = message || '';
+        }
+
+        function showEditorError(message) {
+            editorError.textContent = message || '';
+        }
+
+        /* -------------------------------------------------------------- */
+        /* modal                                                          */
+        /* -------------------------------------------------------------- */
+
+        function closeModal(result) {
+            modal.hidden = true;
+            modalInput.classList.add('it-hidden');
+            const resolver = modalResolver;
+            modalResolver = null;
+
+            const back = modalReturnFocus;
+            modalReturnFocus = null;
+            if (back && back.isConnected) {
+                try { back.focus({ preventScroll: true }); } catch (_) { /* ignore */ }
+            }
+
+            if (resolver) resolver(result);
+        }
+
+        function openModal(options) {
+            if (modalResolver) closeModal(null);
+
+            const focused = shadow.activeElement;
+            modalReturnFocus = focused && focused !== shadow.body ? focused : null;
+
+            modalMode = options.mode || 'confirm';
+            modalTitle.textContent = options.title || 'Confirm';
+            modalMessage.textContent = options.message || '';
+
+            if (modalMode === 'prompt') {
+                modalInput.classList.remove('it-hidden');
+                modalInput.type = options.inputType || 'text';
+                modalInput.value = options.value || '';
+                modalInput.placeholder = options.placeholder || '';
+            } else {
+                modalInput.classList.add('it-hidden');
+                modalInput.value = '';
+            }
+
+            modal.hidden = false;
+            ensureModalGlass();
+
+            const promise = new Promise((resolve) => {
+                modalResolver = resolve;
+            });
+
+            if (modalMode === 'prompt') {
+                setTimeout(() => {
+                    modalInput.focus();
+                    modalInput.select();
+                }, 20);
+            } else {
+                setTimeout(() => modalOk.focus(), 20);
+            }
+
+            return promise;
+        }
+
+        function askConfirm(message, title) {
+            return openModal({ mode: 'confirm', title: title || 'Confirm', message });
+        }
+
+        function askPrompt(title, message, value, inputType, placeholder) {
+            return openModal({
+                mode: 'prompt',
+                title,
+                message,
+                value,
+                inputType: inputType || 'text',
+                placeholder: placeholder || (inputType === 'password' ? 'Master password' : '')
+            });
+        }
+
+        modalCancel.addEventListener('click', () => {
+            closeModal(modalMode === 'prompt' ? null : false);
+        });
+
+        modalOk.addEventListener('click', () => {
+            closeModal(modalMode === 'prompt' ? modalInput.value : true);
+        });
+
+        modalInput.addEventListener('keydown', (event) => {
+            if (event.key === 'Enter') {
+                event.preventDefault();
+                closeModal(modalInput.value);
+            } else if (event.key === 'Escape') {
+                event.preventDefault();
+                closeModal(null);
+            }
+        });
+
+        /* -------------------------------------------------------------- */
+        /* idle lock                                                      */
+        /* -------------------------------------------------------------- */
+
+        function clearIdle() {
+            if (idleTimer) {
+                clearTimeout(idleTimer);
+                idleTimer = null;
+            }
+        }
+
+        function touchActivity() {
+            lastActivity = Date.now();
+            if (!vault) return;
+
+            clearIdle();
+            idleTimer = setTimeout(autoLock, AUTO_LOCK_MS);
+
+            // Keep the background session alive while the user is actively using
+            // the tray. Without this the background key would expire during a
+            // long form-filling session.
+            if (Date.now() - lastSessionTouch > 30000) {
+                lastSessionTouch = Date.now();
+                send({ action: 'vault_touch' }).then((response) => {
+                    if (response && response.error === 'LOCKED' && vault) {
+                        lockUI(false);
+                        showToast('Vault locked. Unlock to continue.', 'error');
+                    }
+                }).catch(() => {});
+            }
+        }
+
+        function autoLock() {
+            if (!vault) return;
+            const hadDraft = editorView.classList.contains('active');
+            send({ action: 'vault_lock' }).catch(() => {});
+            lockUI(false);
+            showToast(hadDraft
+                ? 'Vault locked. Unsaved changes were discarded.'
+                : 'Vault locked after 5 minutes of inactivity.', 'info');
+        }
+
+        /* -------------------------------------------------------------- */
+        /* auth                                                           */
+        /* -------------------------------------------------------------- */
+
+        async function showAuth(mode) {
+            authMode = mode;
+            authBusy = false;
+
+            authConfirmGroup.hidden = mode !== 'setup';
+            authConfirm.value = '';
+            authPass.value = '';
+            showAuthError('');
+            setView('auth');
+
+            if (mode === 'setup') {
+                authIcon.innerHTML = iconSvg('shield');
+                authTitle.textContent = 'Create master password';
+                authSubmit.textContent = 'Create encrypted vault';
+                authSub.textContent = 'Create a master password. It encrypts the vault with AES-GCM and is never stored.';
+
+                let legacyCount = 0;
+                try {
+                    const stored = await chrome.storage.local.get(LEGACY_KEY);
+                    legacyCount = legacyItems(stored[LEGACY_KEY]).length;
+                } catch (_) {
+                    legacyCount = 0;
+                }
+
+                if (legacyCount) {
+                    authSub.textContent = 'Found ' + legacyCount + ' field(s) in old plaintext storage. Create a master password to encrypt them. The old plaintext copy will be deleted.';
+                }
+            } else {
+                authIcon.innerHTML = iconSvg('lock');
+                authTitle.textContent = 'Unlock vault';
+                authSubmit.textContent = 'Unlock';
+                authSub.textContent = 'Enter your master password. The vault auto-locks after 5 minutes of inactivity.';
+            }
+
+            if (isOpen) {
+                setTimeout(() => authPass.focus(), 40);
+            }
+        }
+
+        async function submitAuth() {
+            if (authBusy) return;
+
+            const password = authPass.value;
+            showAuthError('');
+
+            if (authMode === 'setup') {
+                if (password.length < 8) {
+                    showAuthError('Use at least 8 characters.');
+                    authPass.focus();
+                    return;
+                }
+                if (password !== authConfirm.value) {
+                    showAuthError('The two passwords do not match.');
+                    authConfirm.focus();
+                    return;
+                }
+            } else if (!password) {
+                showAuthError('Enter your master password.');
+                authPass.focus();
+                return;
+            }
+
+            authBusy = true;
+            authSubmit.disabled = true;
+            authSubmit.textContent = authMode === 'setup' ? 'Encrypting…' : 'Unlocking…';
+
+            try {
+                let response;
+
+                if (authMode === 'setup') {
+                    let imported = [];
+                    try {
+                        const stored = await chrome.storage.local.get(LEGACY_KEY);
+                        imported = legacyItems(stored[LEGACY_KEY]);
+                    } catch (_) {
+                        imported = [];
+                    }
+
+                    const initialVault = {
+                        version: 2,
+                        profiles: [{ id: 'p_self', name: 'Self', items: imported }]
+                    };
+
+                    response = await send({
+                        action: 'vault_setup',
+                        password,
+                        vault: initialVault
+                    });
+
+                    if (response && response.error) {
+                        if (response.error === 'ALREADY_EXISTS') {
+                            authMode = 'locked';
+                            await showAuth('locked');
+                            showAuthError('A vault already exists. Unlock it instead.');
+                        } else if (response.error === 'WEAK_PASSWORD') {
+                            showAuthError('Use at least 8 characters.');
+                        } else {
+                            showAuthError('Could not create the vault. Try again.');
+                        }
+                        return;
+                    }
+
+                    setVault(response && response.vault ? response.vault : initialVault);
+                    setView('vault');
+                    touchActivity();
+                    showToast(imported.length ? 'Vault encrypted and imported.' : 'Encrypted vault created.', 'success');
+                } else {
+                    response = await send({ action: 'vault_unlock', password });
+
+                    if (response && response.error) {
+                        if (response.error === 'BAD_PASSWORD') showAuthError('Wrong master password.');
+                        else if (response.error === 'NOT_INITIALIZED') showAuthError('No vault found. Reload the page.');
+                        else if (response.error === 'DEVICE_KEY_MISSING') {
+                            showAuthError('This browser profile no longer holds the vault device key. Restore an encrypted backup or use the original profile.');
+                        } else showAuthError('Could not unlock the vault. Try again.');
+                        authPass.select();
+                        return;
+                    }
+
+                    setVault(response && response.vault);
+                    setView('vault');
+                    touchActivity();
+                    showToast('Vault unlocked.', 'success');
+                }
+
+                authPass.value = '';
+                authConfirm.value = '';
+            } catch (error) {
+                showAuthError('Extension background is unavailable. Reload the page and try again.');
+            } finally {
+                authBusy = false;
+                authSubmit.disabled = false;
+                authSubmit.textContent = authMode === 'setup' ? 'Create encrypted vault' : 'Unlock';
+            }
+        }
+
+        async function refreshStatus() {
+            try {
+                const status = await send({ action: 'vault_status' });
+                if (!status || status.error) throw new Error('status failed');
+
+                if (!status.initialized) {
+                    await showAuth('setup');
+                    return;
+                }
+
+                if (status.unlocked) {
+                    const response = await send({ action: 'vault_get' });
+                    if (response && response.ok) {
+                        setVault(response.vault);
+                        setView('vault');
+                        touchActivity();
+                        return;
+                    }
+                    if (response && response.error === 'DEVICE_KEY_MISSING') {
+                        await showAuth('locked');
+                        showAuthError('This browser profile no longer holds the vault device key. Restore an encrypted backup or use the original profile.');
+                        return;
+                    }
+                }
+
+                await showAuth('locked');
+            } catch (_) {
+                await showAuth('locked');
+            }
+        }
+
+        function lockUI(notifyBackground) {
+            vault = null;
+            activeProfileId = null;
+            undoStack = [];
+            editingIndex = -1;
+            fillResultSession = null;
+            if (modalResolver) closeModal(modalMode === 'prompt' ? null : false);
+            clearIdle();
+            cancelDrag();
+            updateUndoButton();
+            setView('auth');
+            showAuth('locked');
+            if (notifyBackground) {
+                send({ action: 'vault_lock' }).catch(() => {});
+            }
+        }
+
+        function onLocked() {
+            if (!vault && authMode === 'locked') return;
+            vault = null;
+            activeProfileId = null;
+            undoStack = [];
+            editingIndex = -1;
+            if (modalResolver) closeModal(modalMode === 'prompt' ? null : false);
+            clearIdle();
+            cancelDrag();
+            updateUndoButton();
+            setView('auth');
+            showAuth('locked');
+        }
+
+        /* -------------------------------------------------------------- */
+        /* vault state                                                    */
+        /* -------------------------------------------------------------- */
+
+        function setVault(raw) {
+            vault = normalizeVault(raw);
+
+            if (savedActiveProfileId && vault.profiles.some((profile) => profile.id === savedActiveProfileId)) {
+                activeProfileId = savedActiveProfileId;
+            } else {
+                activeProfileId = vault.profiles[0].id;
+            }
+
+            undoStack = [];
+            updateUndoButton();
+            renderProfiles();
+            renderVault();
+        }
+
+        function persistActiveProfile() {
+            try {
+                chrome.storage.local.set({ [ACTIVE_PROFILE_KEY]: activeProfileId });
+            } catch (_) {
+                /* ignore */
+            }
+        }
+
+        async function persistVault() {
+            if (!vault) return false;
+
+            const snapshot = JSON.parse(JSON.stringify(vault));
+
+            try {
+                const response = await send({ action: 'vault_save', vault: snapshot });
+                if (response && response.ok) {
+                    touchActivity();
+                    return true;
+                }
+                if (response && response.error === 'LOCKED') {
+                    lockUI(false);
+                    showToast('Vault locked. Unlock to save changes.', 'error');
+                    return false;
+                }
+                showToast('Could not save the vault.', 'error');
+                return false;
+            } catch (_) {
+                showToast('Could not save the vault.', 'error');
+                return false;
+            }
+        }
+
+        function pushUndo() {
+            if (!vault) return;
+            undoStack.push(JSON.stringify(vault));
+            if (undoStack.length > 20) undoStack.shift();
+            updateUndoButton();
+        }
+
+        function updateUndoButton() {
+            undoButton.disabled = !undoStack.length || !vault;
+        }
+
+        function restoreVaultSnapshot(snapshot, preferredProfileId) {
+            if (!snapshot) return false;
+            try {
+                vault = normalizeVault(JSON.parse(snapshot));
+            } catch (_) {
+                return false;
+            }
+            const preferred = preferredProfileId || activeProfileId;
+            activeProfileId = vault.profiles.some((profile) => profile.id === preferred)
+                ? preferred
+                : vault.profiles[0].id;
+            persistActiveProfile();
+            updateUndoButton();
+            renderProfiles();
+            return true;
+        }
+
+        async function undo() {
+            if (!vault || !undoStack.length) return;
+            const before = JSON.stringify(vault);
+            const snapshot = undoStack.pop();
+            let restored;
+            try {
+                restored = normalizeVault(JSON.parse(snapshot));
+            } catch (_) {
+                undoStack.push(snapshot);
+                updateUndoButton();
+                showToast('Could not restore the last change.', 'error');
+                return;
+            }
+
+            vault = restored;
+            if (!vault.profiles.some((profile) => profile.id === activeProfileId)) {
+                activeProfileId = vault.profiles[0].id;
+            }
+
+            updateUndoButton();
+            renderProfiles();
+            renderVault();
+            const saved = await persistVault();
+            if (!saved) {
+                if (vault) {
+                    try {
+                        vault = normalizeVault(JSON.parse(before));
+                    } catch (_) {
+                        /* Keep the restored snapshot if the previous state is unreadable. */
+                    }
+                    undoStack.push(snapshot);
+                    updateUndoButton();
+                    renderProfiles();
+                    renderVault();
+                }
+                return;
+            }
+            showToast('Last change undone.', 'info');
+        }
+
+        /* -------------------------------------------------------------- */
+        /* profiles                                                       */
+        /* -------------------------------------------------------------- */
+
+        function renderProfiles() {
+            if (!vault) {
+                profileMenu.replaceChildren();
+                profileMenu.hidden = true;
+                return;
+            }
+
+            const fragment = document.createDocumentFragment();
+
+            vault.profiles.forEach((profile) => {
+                const row = el('div', 'm-row');
+                row.dataset.pid = profile.id;
+
+                const name = el('button', 'm-name', profile.name);
+                name.type = 'button';
+                name.title = 'Switch to ' + profile.name;
+                name.addEventListener('click', (event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    switchProfile(profile);
+                });
+                row.appendChild(name);
+
+                const check = el('span', 'm-check');
+                if (profile.id === activeProfileId) check.innerHTML = iconSvg('check');
+                row.appendChild(check);
+
+                const acts = el('span', 'm-acts');
+
+                const rename = menuAction('pencil', 'Update profile', 'm-edit', () => {
+                    closeProfileMenu();
+                    renameProfile(profile);
+                });
+                acts.appendChild(rename);
+
+                const exp = menuAction('download', 'Export this profile', 'm-exp', () => {
+                    closeProfileMenu();
+                    exportProfile(profile);
+                });
+                acts.appendChild(exp);
+
+                const imp = menuAction('upload', 'Import into this profile', 'm-imp', () => {
+                    closeProfileMenu();
+                    importProfileInto(profile);
+                });
+                acts.appendChild(imp);
+
+                const del = menuAction('trash', 'Delete profile', 'm-del', () => {
+                    closeProfileMenu();
+                    deleteProfile(profile);
+                });
+                if (vault.profiles.length < 2) {
+                    del.disabled = true;
+                    del.classList.add('disabled');
+                    del.title = 'Keep at least one profile';
+                }
+                acts.appendChild(del);
+
+                row.appendChild(acts);
+                fragment.appendChild(row);
+            });
+
+            const update = el('button', 'm-new m-upd');
+            update.type = 'button';
+            update.innerHTML = iconSvg('pencil') + '<span>Update profile</span>';
+            update.title = 'Update the active profile name';
+            update.addEventListener('click', (event) => {
+                event.preventDefault();
+                const profile = activeProfile();
+                closeProfileMenu();
+                if (profile) renameProfile(profile);
+            });
+            fragment.appendChild(update);
+
+            const add = el('button', 'm-new');
+            add.type = 'button';
+            add.innerHTML = iconSvg('plus') + '<span>Add profile</span>';
+            add.addEventListener('click', (event) => {
+                event.preventDefault();
+                closeProfileMenu();
+                addProfile();
+            });
+            fragment.appendChild(add);
+
+            profileMenu.replaceChildren(fragment);
+        }
+
+        function menuAction(icon, title, className, handler) {
+            const button = el('button', className);
+            button.type = 'button';
+            button.title = title;
+            button.setAttribute('aria-label', title);
+            button.innerHTML = iconSvg(icon);
+            button.addEventListener('click', (event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                handler();
+            });
+            return button;
+        }
+
+        function openProfileMenu() {
+            if (!vault || authView.classList.contains('active')) return;
+            if (!profileMenu.hidden) {
+                closeProfileMenu();
+                return;
+            }
+            renderProfiles();
+            profileMenu.hidden = false;
+            profileButton.classList.add('on');
+            profileButton.setAttribute('aria-expanded', 'true');
+            touchActivity();
+        }
+
+        function closeProfileMenu() {
+            profileMenu.hidden = true;
+            profileButton.classList.remove('on');
+            profileButton.setAttribute('aria-expanded', 'false');
+        }
+
+        function switchProfile(profile) {
+            if (!vault || !profile) return;
+            closeProfileMenu();
+            if (profile.id === activeProfileId) return;
+
+            activeProfileId = profile.id;
+            persistActiveProfile();
+            if (editorView.classList.contains('active')) closeEditor();
+            else renderVault();
+            touchActivity();
+        }
+
+        async function addProfile() {
+            if (!vault) return;
+
+            const name = await askPrompt('New profile', 'Give this profile a name (Self, Papa, Client…).', 'New profile');
+            if (name == null || !vault) return;
+
+            const clean = String(name).trim().slice(0, 40);
+            if (!clean) {
+                showToast('Profile name cannot be empty.', 'error');
+                return;
+            }
+
+            const previousActive = activeProfileId;
+            pushUndo();
+            const snapshot = undoStack[undoStack.length - 1];
+            const profile = { id: genId('p'), name: clean, items: [] };
+            vault.profiles.push(profile);
+            activeProfileId = profile.id;
+            renderProfiles();
+            renderVault();
+            const saved = await persistVault();
+            if (!saved) {
+                undoStack.pop();
+                updateUndoButton();
+                if (vault) {
+                    restoreVaultSnapshot(snapshot, previousActive);
+                    renderVault();
+                }
+                return;
+            }
+            persistActiveProfile();
+            showToast('Profile "' + clean + '" created.', 'success');
+        }
+
+        async function renameProfile(target) {
+            if (!vault) return;
+            const profile = target || activeProfile();
+            if (!profile) return;
+
+            const name = await askPrompt('Update profile', 'Enter a new display name (1-40 characters).', profile.name);
+            if (name == null) return;
+
+            const clean = String(name).trim();
+            if (!clean) {
+                showToast('Profile name cannot be empty.', 'error');
+                return;
+            }
+            if (clean.length > 40) {
+                showToast('Profile name must be 1-40 characters.', 'error');
+                return;
+            }
+
+            const previousName = profile.name;
+            pushUndo();
+            profile.name = clean;
+            renderProfiles();
+            if (!await persistVault()) {
+                if (vault && profile.name === clean) {
+                    profile.name = previousName;
+                    undoStack.pop();
+                    updateUndoButton();
+                    renderProfiles();
+                }
+                return;
+            }
+            showToast('Profile updated.', 'success');
+        }
+
+        async function deleteProfile(target) {
+            if (!vault || vault.profiles.length < 2) return;
+            const profile = target || activeProfile();
+            if (!profile) return;
+
+            const confirmed = await askConfirm(
+                'Delete profile "' + profile.name + '" and all of its fields?',
+                'Delete profile'
+            );
+            if (!confirmed || !vault) return;
+
+            const previousActive = activeProfileId;
+            pushUndo();
+            const snapshot = undoStack[undoStack.length - 1];
+            vault.profiles = vault.profiles.filter((item) => item.id !== profile.id);
+            if (!vault.profiles.some((item) => item.id === activeProfileId)) {
+                activeProfileId = vault.profiles[0].id;
+            }
+            renderProfiles();
+            renderVault();
+            const saved = await persistVault();
+            if (!saved) {
+                undoStack.pop();
+                updateUndoButton();
+                if (vault) {
+                    restoreVaultSnapshot(snapshot, previousActive);
+                    renderVault();
+                }
+                return;
+            }
+            persistActiveProfile();
+            showToast('Profile deleted.', 'info');
+        }
+
+        /* -------------------------------------------------------------- */
+        /* per-profile encrypted backup                                   */
+        /* -------------------------------------------------------------- */
+
+        const PROFILE_BACKUP_ITERATIONS = 600000;
+        let profileImportTargetId = null;
+
+        function bytesToBase64(bytes) {
+            let binary = '';
+            for (let i = 0; i < bytes.length; i += 1) binary += String.fromCharCode(bytes[i]);
+            return btoa(binary);
+        }
+
+        function base64ToBytes(value) {
+            const binary = atob(String(value));
+            const bytes = new Uint8Array(binary.length);
+            for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+            return bytes;
+        }
+
+        async function deriveBackupKey(password, salt, iterations) {
+            const material = await crypto.subtle.importKey(
+                'raw',
+                new TextEncoder().encode(password),
+                { name: 'PBKDF2' },
+                false,
+                ['deriveKey']
+            );
+            return crypto.subtle.deriveKey(
+                { name: 'PBKDF2', salt, iterations, hash: 'SHA-256' },
+                material,
+                { name: 'AES-GCM', length: 256 },
+                false,
+                ['encrypt', 'decrypt']
+            );
+        }
+
+        function readProfileBackup(raw) {
+            if (!raw || typeof raw !== 'object') return null;
+            if (raw.kind !== 'profile-backup' || raw.v !== 1) return null;
+            const kdf = raw.kdf;
+            if (!kdf || kdf.name !== 'PBKDF2' || kdf.hash !== 'SHA-256') return null;
+            if (typeof kdf.salt !== 'string' || !kdf.salt) return null;
+            const iterations = Number(kdf.iterations);
+            if (!Number.isInteger(iterations) || iterations < 100000 || iterations > 2000000) return null;
+            if (typeof raw.iv !== 'string' || typeof raw.data !== 'string') return null;
+            return raw;
+        }
+
+        async function encryptProfileBackup(profile, password) {
+            const salt = crypto.getRandomValues(new Uint8Array(16));
+            const iv = crypto.getRandomValues(new Uint8Array(12));
+            const key = await deriveBackupKey(password, salt, PROFILE_BACKUP_ITERATIONS);
+            const plaintext = new TextEncoder().encode(JSON.stringify({
+                name: profile.name,
+                items: profile.items
+            }));
+            const ciphertext = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, plaintext);
+
+            return {
+                app: 'Infotray',
+                kind: 'profile-backup',
+                v: 1,
+                exportedAt: new Date().toISOString(),
+                kdf: {
+                    name: 'PBKDF2',
+                    hash: 'SHA-256',
+                    iterations: PROFILE_BACKUP_ITERATIONS,
+                    salt: bytesToBase64(salt)
+                },
+                iv: bytesToBase64(iv),
+                data: bytesToBase64(new Uint8Array(ciphertext))
+            };
+        }
+
+        async function decryptProfileBackup(backup, password) {
+            const key = await deriveBackupKey(
+                password,
+                base64ToBytes(backup.kdf.salt),
+                Number(backup.kdf.iterations)
+            );
+            const plaintext = await crypto.subtle.decrypt(
+                { name: 'AES-GCM', iv: base64ToBytes(backup.iv) },
+                key,
+                base64ToBytes(backup.data)
+            );
+            return JSON.parse(new TextDecoder().decode(plaintext));
+        }
+
+        function profileItemKey(item) {
+            return [
+                normalizeText(item.label),
+                normalizeText(item.value),
+                normalizeText(item.email),
+                normalizeText(item.pass),
+                normalizeText(item.file && item.file.name)
+            ].join('|');
+        }
+
+        async function exportProfile(profile) {
+            if (!vault || !profile) return;
+
+            if (!profile.items.length) {
+                showToast('This profile has no fields to export.', 'info');
+                return;
+            }
+
+            const password = await askPrompt(
+                'Backup password',
+                'Encrypt the fields in "' + profile.name + '" with a password. Remember it — it cannot be recovered.',
+                '',
+                'password',
+                'Backup password'
+            );
+            if (password == null) return;
+
+            if (String(password).length < 8) {
+                showToast('Use a backup password of at least 8 characters.', 'error');
+                return;
+            }
+
+            try {
+                const backup = await encryptProfileBackup(profile, String(password));
+                if (!vault) return;
+                const slug = String(profile.name)
+                    .toLowerCase()
+                    .replace(/[^a-z0-9]+/g, '-')
+                    .replace(/^-+|-+$/g, '')
+                    .slice(0, 30) || 'profile';
+                const date = new Date().toISOString().slice(0, 10);
+                downloadJson(backup, 'infotray-' + slug + '-' + date + '.json');
+                showToast('Encrypted profile backup downloaded.', 'success');
+            } catch (_) {
+                showToast('Could not export this profile.', 'error');
+            }
+        }
+
+        function importProfileInto(profile) {
+            if (!vault || !profile) return;
+            profileImportTargetId = profile.id;
+            profileImportFile.value = '';
+            profileImportFile.click();
+        }
+
+        async function importProfileFile(file) {
+            if (!file) return;
+
+            const target = vault && vault.profiles.find((profile) => profile.id === profileImportTargetId);
+            if (!target) {
+                showToast('Choose a profile first.', 'error');
+                return;
+            }
+
+            let backup;
+            try {
+                backup = JSON.parse(await file.text());
+            } catch (_) {
+                showToast('That file is not a valid profile backup.', 'error');
+                return;
+            }
+
+            if (!readProfileBackup(backup)) {
+                showToast('That file is not an Infotray profile backup.', 'error');
+                return;
+            }
+
+            const confirmed = await askConfirm(
+                'Merge fields into "' + target.name + '"? Existing fields are kept.',
+                'Import profile backup'
+            );
+            if (!confirmed) return;
+
+            const password = await askPrompt(
+                'Backup password',
+                'Enter the password used when this profile was exported.',
+                '',
+                'password',
+                'Backup password'
+            );
+            if (password == null) return;
+
+            let data;
+            try {
+                data = await decryptProfileBackup(backup, String(password));
+            } catch (_) {
+                showToast('Wrong password or damaged backup file.', 'error');
+                return;
+            }
+            if (!vault) return;
+
+            const incoming = data && Array.isArray(data.items) ? data.items : [];
+            const cleaned = incoming.map(sanitizeItem).filter(Boolean);
+            if (!cleaned.length) {
+                showToast('That backup contains no fields.', 'info');
+                return;
+            }
+
+            const seen = new Set(target.items.map(profileItemKey));
+            const additions = [];
+            cleaned.forEach((item) => {
+                const key = profileItemKey(item);
+                if (seen.has(key)) return;
+                seen.add(key);
+                item.id = genId('i');
+                item.useCount = 0;
+                additions.push(item);
+            });
+
+            if (!additions.length) {
+                showToast('Those fields are already in this profile.', 'info');
+                return;
+            }
+
+            const targetId = target.id;
+            pushUndo();
+            const snapshot = undoStack[undoStack.length - 1];
+            target.items.push(...additions);
+
+            const saved = await persistVault();
+            if (!saved) {
+                undoStack.pop();
+                updateUndoButton();
+                if (vault) {
+                    restoreVaultSnapshot(snapshot, activeProfileId);
+                    if (targetId === activeProfileId) renderVault();
+                }
+                return;
+            }
+
+            if (targetId === activeProfileId) renderVault();
+            const count = additions.length;
+            showToast(count + (count === 1 ? ' field' : ' fields') + ' imported into "' + target.name + '".', 'success');
+        }
+
+        /* -------------------------------------------------------------- */
+        /* rendering                                                      */
+        /* -------------------------------------------------------------- */
+
+        function categoryEntries() {
+            const custom = vault && vault.settings && vault.settings.categories
+                ? vault.settings.categories
+                : DEFAULT_CATEGORIES;
+
+            return [{ key: 'all', label: 'All' }].concat(
+                CATEGORY_KEYS.map((key) => ({ key, label: custom[key] || DEFAULT_CATEGORIES[key] }))
+            );
+        }
+
+        function renderTabs() {
+            tabsContainer.replaceChildren();
+            if (!vault) return;
+
+            const profile = activeProfile();
+            if (!profile) return;
+
+            const categories = categoryEntries().filter((cat) => {
+                // Keep the bar tidy: "Custom" only appears once the user saves a
+                // custom field; empty categories still show for the core groups.
+                if (cat.key === 'custom') {
+                    return profile.items.some((item) => item.cat === 'custom');
+                }
+                return true;
+            });
+
+            categories.forEach((cat) => {
+                const count = cat.key === 'all'
+                    ? profile.items.length
+                    : profile.items.filter((item) => item.cat === cat.key).length;
+
+                const button = el('button', 'pill' + (currentTab === cat.key ? ' active' : ''));
+                button.type = 'button';
+                button.appendChild(document.createTextNode(cat.label + ' '));
+                button.appendChild(el('b', '', String(count)));
+
+                button.addEventListener('click', () => {
+                    currentTab = cat.key;
+                    renderTabs();
+                    renderVault();
+                    touchActivity();
+                });
+                button.addEventListener('dblclick', () => renameCategory(cat));
+
+                tabsContainer.appendChild(button);
+            });
+        }
+
+        async function renameCategory(cat) {
+            if (!vault || cat.key === 'all') return;
+
+            const name = await askPrompt(
+                'Rename category',
+                'This changes the label on the "' + cat.label + '" pill.',
+                cat.label
+            );
+            if (name == null) return;
+
+            const clean = String(name).trim().slice(0, 24);
+            if (!clean) {
+                showToast('Category name cannot be empty.', 'error');
+                return;
+            }
+
+            if (!vault) return;
+            pushUndo();
+            const snapshot = undoStack[undoStack.length - 1];
+            vault.settings.categories[cat.key] = clean;
+            renderTabs();
+            const saved = await persistVault();
+            if (!saved) {
+                undoStack.pop();
+                updateUndoButton();
+                if (vault) {
+                    restoreVaultSnapshot(snapshot, activeProfileId);
+                    renderTabs();
+                    renderVault();
+                }
+                return;
+            }
+            showToast('Category renamed.', 'success');
+        }
+
+        function iconFor(item, variant) {
+            if (variant === 'email') return { icon: 'mail', tone: 'violet' };
+            if (variant === 'pass') return { icon: 'key', tone: 'amber' };
+
+            const label = String(item.label || '').toLowerCase();
+
+            if (/pass|pin\b|otp/.test(label)) return { icon: 'key', tone: 'amber' };
+            if (/e-?mail|mail|username/.test(label)) return { icon: 'mail', tone: 'violet' };
+            if (/phone|mobile|whats|tel\b/.test(label)) return { icon: 'phone', tone: 'teal' };
+            if (/date|birth|dob|expiry|valid|due/.test(label)) return { icon: 'calendar', tone: 'orange' };
+            if (/address|city|state|country|zip|pincode|pin code/.test(label)) return { icon: 'tag', tone: 'pink' };
+            if (item.file || item.cat === 'docs') return { icon: 'file', tone: 'rose' };
+            if (item.cat === 'custom') return { icon: 'message', tone: 'green' };
+            if (item.cat === 'login') return { icon: 'key', tone: 'amber' };
+            if (/name|full/.test(label)) return { icon: 'user', tone: 'slate' };
+
+            return { icon: 'tag', tone: 'pink' };
+        }
+
+        function maskValue(value, kind) {
+            const text = value == null ? '' : String(value);
+            if (!text) return '—';
+            if (revealValues) return text;
+            if (kind === 'file') return text;
+            return '••••••';
+        }
+
+        function searchText(item) {
+            const parts = [item.label, item.value, item.email, item.pass];
+            if (item.file && item.file.name) parts.push(item.file.name);
+            return parts.filter(Boolean).join(' ').toLowerCase();
+        }
+
+        function rowEntries(item, index) {
+            const domainOk = itemMatchesCurrentSite(item);
+
+            if (item.type === 'creds') {
+                return [
+                    {
+                        item, index, domainOk, first: true,
+                        icon: 'mail', tone: 'violet', label: item.label, tag: 'email',
+                        value: item.email || '', kind: 'email',
+                        payload: {
+                            value: item.email || '',
+                            label: item.label + ' (Email)',
+                            kind: 'email', icon: 'mail', tone: 'violet'
+                        }
+                    },
+                    {
+                        item, index, domainOk, first: false,
+                        icon: 'key', tone: 'amber', label: item.label, tag: 'pass',
+                        value: item.pass || '', kind: 'password',
+                        payload: {
+                            value: item.pass || '',
+                            label: item.label + ' (Pass)',
+                            kind: 'password', icon: 'key', tone: 'amber'
+                        }
+                    }
+                ];
+            }
+
+            const meta = iconFor(item);
+            return [{
+                item, index, domainOk,
+                icon: meta.icon, tone: meta.tone, label: item.label,
+                tag: item.file ? 'file' : '',
+                value: item.file ? item.file.name : (item.value || ''),
+                kind: item.file ? 'file' : 'text',
+                payload: {
+                    value: item.value || '',
+                    label: item.label,
+                    kind: item.file ? 'file' : 'text',
+                    file: item.file || null,
+                    icon: meta.icon, tone: meta.tone
+                }
+            }];
+        }
+
+        function makeIconButton(icon, title, handler) {
+            const button = el('button');
+            button.type = 'button';
+            button.title = title;
+            button.setAttribute('aria-label', title);
+            button.innerHTML = iconSvg(icon);
+            button.addEventListener('click', (event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                handler();
+            });
+            return button;
+        }
+
+        // Keyboard equivalent of a drag: focus a row, press Enter to copy its
+        // value, then paste it into the page. execCommand is used because the
+        // Clipboard API is unavailable in non-secure page contexts.
+        function copyText(text) {
+            if (!text) return false;
+            try {
+                const area = document.createElement('textarea');
+                area.value = text;
+                area.setAttribute('readonly', '');
+                area.style.cssText = 'position:fixed;top:0;left:0;width:1px;height:1px;padding:0;border:0;opacity:0;pointer-events:none;';
+                shadow.appendChild(area);
+                area.select();
+                const ok = document.execCommand('copy');
+                area.remove();
+                if (ok) return true;
+            } catch (_) { /* fall through */ }
+
+            try {
+                if (navigator.clipboard && navigator.clipboard.writeText) {
+                    navigator.clipboard.writeText(text).catch(() => {});
+                    return true;
+                }
+            } catch (_) { /* ignore */ }
+            return false;
+        }
+
+        function buildRow(entry) {
+            const row = el('div', 'r');
+            if (entry.item.pinned) row.classList.add('pinned');
+            if (!entry.domainOk) {
+                row.classList.add('locked');
+                row.title = 'Locked to ' + (entry.item.domains || []).join(', ');
+            }
+
+            const ico = el('span', 'r-ico');
+            ico.dataset.tone = entry.tone;
+            ico.innerHTML = iconSvg(entry.icon);
+
+            const main = el('span', 'r-main');
+            const top = el('span', 'r-top');
+            top.appendChild(el('span', 'r-label', entry.label));
+            if (entry.tag) top.appendChild(el('span', 'r-tag', entry.tag));
+            main.appendChild(top);
+
+            const shown = maskValue(entry.value, entry.kind);
+            main.appendChild(el('span', 'r-val' + (shown.charAt(0) === '\u2022' ? ' masked' : ''), shown));
+
+            row.appendChild(ico);
+            row.appendChild(main);
+
+            if (entry.item.pinned && entry.first !== false) {
+                const pin = el('span', 'r-pin');
+                pin.innerHTML = iconSvg('star', true);
+                row.appendChild(pin);
+            }
+
+            const acts = el('span', 'r-acts');
+            acts.appendChild(makeIconButton(revealValues ? 'eyeOff' : 'eye', revealValues ? 'Hide' : 'Reveal', () => {
+                revealValues = !revealValues;
+                syncReveal();
+                renderVault();
+            }));
+            acts.appendChild(makeIconButton('pencil', 'Edit', () => openEditor(entry.index)));
+            acts.appendChild(makeIconButton('trash', 'Delete', () => deleteItem(entry.index)));
+            row.appendChild(acts);
+
+            row.addEventListener('mousedown', (event) => {
+                if (event.button !== 0) return;
+                if (event.target.closest('button')) return;
+                try { row.focus({ preventScroll: true }); } catch (_) { /* ignore */ }
+                beginDrag(event, entry.payload, entry.item, entry.domainOk);
+            });
+
+            row.tabIndex = 0;
+            row.setAttribute('role', 'button');
+            row.setAttribute('aria-label', entry.kind === 'file'
+                ? entry.label + ', attached file. Drag it onto a file field.'
+                : entry.payload.label + '. Press Enter to copy.');
+
+            row.addEventListener('keydown', (event) => {
+                if (event.target !== row) return;
+                if (event.key !== 'Enter' && event.key !== ' ') return;
+                event.preventDefault();
+
+                if (entry.kind === 'file') {
+                    showToast('Attached files can only be dragged onto a file field.', 'info');
+                    return;
+                }
+
+                const value = String(entry.payload.value || '');
+                if (!value) {
+                    showToast('Nothing to copy for "' + entry.payload.label + '".', 'error');
+                    return;
+                }
+
+                if (copyText(value)) showToast('Copied "' + entry.payload.label + '".', 'success');
+                else showToast('Could not copy to the clipboard.', 'error');
+            });
+
+            return row;
+        }
+
+        // Keep keyboard focus inside the tray after actions re-render the list,
+        // so Escape and Tab keep working without stealing focus from the page.
+        function settleTrayFocus() {
+            if (!isOpen) return;
+            if (shadow.activeElement) return;
+            try { tray.focus({ preventScroll: true }); } catch (_) { /* ignore */ }
+        }
+
+        function renderVault() {
+            if (!vault) {
+                vaultView.replaceChildren();
+                renderTabs();
+                return;
+            }
+            const profile = activeProfile();
+            if (!profile) return;
+
+            if (currentTab !== 'all' && !CATEGORY_KEYS.includes(currentTab)) currentTab = 'all';
+            renderTabs();
+
+            const previousScroll = vaultView.scrollTop;
+
+            let visible = profile.items.map((item, index) => ({ item, index }));
+            if (currentTab !== 'all') visible = visible.filter(({ item }) => item.cat === currentTab);
+
+            visible.sort((a, b) => (Number(b.item.pinned) - Number(a.item.pinned))
+                || (b.item.useCount - a.item.useCount)
+                || a.item.label.localeCompare(b.item.label));
+
+            vaultView.replaceChildren();
+
+            if (!visible.length) {
+                const empty = el('div', 'it-empty');
+                empty.appendChild(el('strong', '', currentTab === 'all' ? 'No fields yet' : 'Nothing in this category'));
+                empty.appendChild(el('span', '', 'Add a field with + New field, then drag it onto any form input.'));
+                vaultView.appendChild(empty);
+                settleTrayFocus();
+                return;
+            }
+
+            const fragment = document.createDocumentFragment();
+            visible.forEach(({ item, index }) => {
+                rowEntries(item, index).forEach((entry) => fragment.appendChild(buildRow(entry)));
+            });
+            vaultView.appendChild(fragment);
+            vaultView.scrollTop = previousScroll;
+            settleTrayFocus();
+        }
+
+        function closeEditor() {
+            editingIndex = -1;
+            setView('vault');
+            renderVault();
+        }
+
+        function updatePairRemoveButtons() {
+            const pairs = pairsContainer.querySelectorAll('.it-pair');
+            pairs.forEach((pair) => {
+                const button = pair.querySelector('.pair-rm');
+                if (button) button.hidden = pairs.length <= 1;
+            });
+        }
+
+        function createPair(values) {
+            const data = values || {};
+
+            const pair = el('div', 'it-pair');
+
+            const labelGroup = el('div', 'it-input-group');
+            const head = el('div', 'pair-head');
+            head.appendChild(el('label', '', 'Label'));
+
+            const remove = el('button', 'pair-rm', '✕');
+            remove.type = 'button';
+            remove.title = 'Remove field';
+            remove.setAttribute('aria-label', 'Remove field');
+            remove.addEventListener('click', (event) => {
+                event.preventDefault();
+                if (pairsContainer.querySelectorAll('.it-pair').length <= 1) return;
+                pair.remove();
+                updatePairRemoveButtons();
+                const next = pairsContainer.querySelector('.pair-label');
+                if (next) next.focus();
+            });
+            head.appendChild(remove);
+            labelGroup.appendChild(head);
+
+            const label = el('input', 'it-input pair-label');
+            label.type = 'text';
+            label.placeholder = 'e.g. College Portal';
+            label.autocomplete = 'off';
+            label.spellcheck = false;
+            label.value = data.label || '';
+            labelGroup.appendChild(label);
+            pair.appendChild(labelGroup);
+
+            const valueGroup = el('div', 'it-input-group');
+            valueGroup.appendChild(el('label', '', 'Value'));
+            const value = el('textarea', 'it-input pair-value');
+            value.rows = 2;
+            value.placeholder = 'The value to fill';
+            value.value = data.value || '';
+            valueGroup.appendChild(value);
+            pair.appendChild(valueGroup);
+
+            pairsContainer.appendChild(pair);
+            updatePairRemoveButtons();
+
+            return { pair, label, value };
+        }
+
+        function resetPairs() {
+            pairsContainer.replaceChildren();
+            return createPair();
+        }
+
+        function openEditor(index) {
+            if (!vault) return;
+
+            const profile = activeProfile();
+            if (!profile) return;
+
+            editingIndex = typeof index === 'number' ? index : -1;
+            const item = editingIndex >= 0 ? profile.items[editingIndex] : null;
+
+            showEditorError('');
+            const first = resetPairs();
+
+            if (item) {
+                first.label.value = item.label || '';
+                first.value.value = item.type === 'creds'
+                    ? (item.pass || '')
+                    : (item.value || '');
+            }
+
+            setView('editor');
+            first.label.focus();
+        }
+
+        async function saveEditor() {
+            if (!vault) return;
+
+            const profile = activeProfile();
+            if (!profile) return;
+
+            showEditorError('');
+
+            const pairs = Array.from(pairsContainer.querySelectorAll('.it-pair')).map((pair) => ({
+                el: pair,
+                label: pair.querySelector('.pair-label'),
+                value: pair.querySelector('.pair-value')
+            }));
+
+            const read = (pair) => ({
+                label: pair.label.value.trim(),
+                value: pair.value.value
+            });
+
+            const editing = editingIndex >= 0 && editingIndex < profile.items.length;
+            const primary = pairs.length ? read(pairs[0]) : { label: '', value: '' };
+
+            if (editing && !primary.label) {
+                showEditorError('Label is required.');
+                if (pairs[0]) pairs[0].label.focus();
+                return;
+            }
+
+            const fresh = pairs.slice(editing ? 1 : 0)
+                .map(read)
+                .filter((pair) => pair.label || pair.value);
+
+            for (let i = 0; i < fresh.length; i += 1) {
+                if (!fresh[i].label) {
+                    showEditorError('Every field needs a label and a value.');
+                    const node = pairs[(editing ? i + 1 : i)].label;
+                    if (node) node.focus();
+                    return;
+                }
+                if (!fresh[i].value.trim()) {
+                    showEditorError('Every field needs a label and a value.');
+                    const node = pairs[(editing ? i + 1 : i)].value;
+                    if (node) node.focus();
+                    return;
+                }
+            }
+
+            if (!editing && !fresh.length) {
+                showEditorError('Add a label and a value first.');
+                if (pairs[0]) pairs[0].label.focus();
+                return;
+            }
+
+            if (!editing && fresh.length === 1) {
+                if (!fresh[0].label) {
+                    showEditorError('Label is required.');
+                    if (pairs[0]) pairs[0].label.focus();
+                    return;
+                }
+                if (!fresh[0].value.trim()) {
+                    showEditorError('Value is required.');
+                    if (pairs[0]) pairs[0].value.focus();
+                    return;
+                }
+            }
+
+            const fallbackCat = currentTab !== 'all' && CATEGORY_KEYS.includes(currentTab)
+                ? currentTab
+                : 'personal';
+
+            pushUndo();
+            const snapshot = undoStack[undoStack.length - 1];
+            let savedCount = 0;
+
+            if (editing) {
+                const previous = profile.items[editingIndex];
+                const base = Object.assign({}, previous, {
+                    label: primary.label
+                });
+                if (previous.type === 'creds') base.pass = primary.value;
+                else base.value = primary.value;
+
+                const stored = sanitizeItem(base);
+                if (!stored) {
+                    undoStack.pop();
+                    updateUndoButton();
+                    showEditorError('That field could not be saved.');
+                    return;
+                }
+
+                stored.id = previous.id;
+                stored.useCount = Number.isFinite(Number(previous.useCount))
+                    ? Math.max(0, Math.min(1000000, Math.floor(Number(previous.useCount))))
+                    : 0;
+                profile.items[editingIndex] = stored;
+                savedCount += 1;
+
+                fresh.forEach((pair) => {
+                    const extra = sanitizeItem({
+                        label: pair.label,
+                        value: pair.value,
+                        cat: previous.cat || fallbackCat,
+                        pinned: false
+                    });
+                    if (!extra) return;
+                    extra.useCount = 0;
+                    profile.items.push(extra);
+                    savedCount += 1;
+                });
+            } else {
+                fresh.forEach((pair) => {
+                    const item = sanitizeItem({
+                        label: pair.label,
+                        value: pair.value,
+                        cat: fallbackCat,
+                        pinned: false
+                    });
+                    if (!item) return;
+                    item.useCount = 0;
+                    profile.items.push(item);
+                    savedCount += 1;
+                });
+            }
+
+            if (!savedCount) {
+                undoStack.pop();
+                updateUndoButton();
+                showEditorError('Nothing to save.');
+                return;
+            }
+
+            const saved = await persistVault();
+            if (!saved) {
+                undoStack.pop();
+                updateUndoButton();
+                if (vault) restoreVaultSnapshot(snapshot, activeProfileId);
+                return;
+            }
+
+            editingIndex = -1;
+            setView('vault');
+            renderVault();
+            showToast(savedCount === 1 ? 'Field saved.' : savedCount + ' fields saved.', 'success');
+        }
+
+        async function deleteItem(index) {
+            if (!vault) return;
+            const profile = activeProfile();
+            if (!profile) return;
+            const item = profile.items[index];
+            if (!item) return;
+
+            const confirmed = await askConfirm('Delete "' + item.label + '" from this profile?', 'Delete field');
+            if (!confirmed || !vault) return;
+
+            pushUndo();
+            profile.items.splice(index, 1);
+            renderVault();
+
+            const saved = await persistVault();
+            if (!saved) {
+                const snapshot = undoStack.pop();
+                if (snapshot) {
+                    vault = normalizeVault(JSON.parse(snapshot));
+                    renderProfiles();
+                    renderVault();
+                }
+                updateUndoButton();
+                return;
+            }
+
+            showToast('Field deleted. Use Undo to restore it.', 'info');
+        }
+
+        /* -------------------------------------------------------------- */
+        /* drag and drop (mouse events only)                              */
+        /* -------------------------------------------------------------- */
+
+        function cleanupDragListeners() {
+            if (dragMoveHandler) window.removeEventListener('mousemove', dragMoveHandler, true);
+            if (dragUpHandler) window.removeEventListener('mouseup', dragUpHandler, true);
+            if (dragKeyHandler) window.removeEventListener('keydown', dragKeyHandler, true);
+            if (preventSelectionHandler) document.removeEventListener('selectstart', preventSelectionHandler, true);
+
+            dragMoveHandler = null;
+            dragUpHandler = null;
+            dragKeyHandler = null;
+            preventSelectionHandler = null;
+        }
+
+        function endDragVisuals() {
+            ghost.classList.remove('show');
+            root.classList.remove('it-dragging');
+            pendingDrag = null;
+            cleanupDragListeners();
+        }
+
+        function cancelDrag() {
+            if (!pendingDrag) {
+                endDragVisuals();
+                return;
+            }
+
+            const session = pendingDrag.session;
+            const active = pendingDrag.active;
+            endDragVisuals();
+
+            if (active) {
+                agent.onDragEnd(session);
+                send({
+                    action: 'it_relay',
+                    payload: { action: 'it_drag_end', session }
+                }).catch(() => {});
+            }
+        }
+
+        function isSensitivePayload(payload) {
+            if (!payload) return false;
+            if (payload.kind === 'password' || payload.kind === 'email') return true;
+            return /pass|login|email|user/i.test(String(payload.label || ''));
+        }
+
+        function currentHost() {
+            try {
+                return String(location.hostname || '');
+            } catch (_) {
+                return '';
+            }
+        }
+
+        async function confirmSensitiveDrop(payload) {
+            if (!isSensitivePayload(payload)) return true;
+
+            const host = currentHost();
+            if (!host) return true;
+            if (approvedDropHosts.has(host)) return true;
+            if (dropPromptOpen) return false;
+
+            dropPromptOpen = true;
+            try {
+                /* First credential drop on a site in this page load asks for
+                 * consent, so a malicious/typo'd page cannot silently receive
+                 * a password. Approval lasts until the page is reloaded. */
+                const ok = await askConfirm(
+                    'Fill this credential on "' + host + '"? Only continue if you trust this site.',
+                    'Fill on this site'
+                );
+                if (ok) approvedDropHosts.add(host);
+                return !!ok;
+            } finally {
+                dropPromptOpen = false;
+            }
+        }
+
+        function beginDrag(event, payload, item, domainOk) {
+            if (!vault) return;
+            if (!domainOk) {
+                showToast('Locked to ' + (item.domains || []).join(', ') + '. Open that site to drag it.', 'error');
+                return;
+            }
+            if (pendingDrag) return;
+
+            event.preventDefault();
+            event.stopPropagation();
+
+            pendingDrag = {
+                startX: event.clientX,
+                startY: event.clientY,
+                session: genId('drag'),
+                payload,
+                active: false
+            };
+
+            dragMoveHandler = (moveEvent) => {
+                if (!pendingDrag) return;
+                const dx = moveEvent.clientX - pendingDrag.startX;
+                const dy = moveEvent.clientY - pendingDrag.startY;
+
+                if (!pendingDrag.active && Math.hypot(dx, dy) >= DRAG_THRESHOLD) {
+                    pendingDrag.active = true;
+
+                    ghostIcon.dataset.tone = payload.tone || 'slate';
+                    ghostIcon.innerHTML = iconSvg(payload.icon || 'tag');
+                    ghostLabel.textContent = payload.label || 'Field';
+                    ghostValue.textContent = maskValue(payload.value, payload.kind);
+
+                    ghost.classList.add('show');
+                    root.classList.add('it-dragging');
+                    ghost.style.left = (moveEvent.clientX - ghost.offsetWidth / 2) + 'px';
+                    ghost.style.top = (moveEvent.clientY - ghost.offsetHeight / 2) + 'px';
+                    ensureGhostGlass();
+
+                    agent.onDragStart(pendingDrag.session);
+                    send({
+                        action: 'it_relay',
+                        payload: { action: 'it_drag_start', session: pendingDrag.session }
+                    }).catch(() => {});
+                }
+
+                if (pendingDrag.active) {
+                    ghost.style.left = (moveEvent.clientX - ghost.offsetWidth / 2) + 'px';
+                    ghost.style.top = (moveEvent.clientY - ghost.offsetHeight / 2) + 'px';
+                    agent.updatePosition(moveEvent.clientX, moveEvent.clientY);
+                }
+            };
+
+            dragUpHandler = async (upEvent) => {
+                if (!pendingDrag) return;
+                const active = pendingDrag.active;
+                const session = pendingDrag.session;
+                const dragPayload = pendingDrag.payload;
+
+                endDragVisuals();
+
+                if (!active) return;
+
+                agent.updatePosition(upEvent.clientX, upEvent.clientY);
+
+                if (!(await confirmSensitiveDrop(dragPayload))) {
+                    agent.onDragEnd(session);
+                    send({
+                        action: 'it_relay',
+                        payload: { action: 'it_drag_end', session }
+                    }).catch(() => {});
+                    return;
+                }
+
+                agent.onDrop({ session, payload: dragPayload }).then((result) => {
+                    if (!result || !result.handled) {
+                        // If the pointer is not over a field in this frame, iframes will handle it.
+                    }
+                }).catch(() => {});
+
+                send({
+                    action: 'it_relay',
+                    payload: { action: 'it_frame_drop', session, payload: dragPayload }
+                }).catch(() => {
+                    agent.fillAt(upEvent.clientX, upEvent.clientY, dragPayload, session);
+                });
+            };
+
+            dragKeyHandler = (keyEvent) => {
+                if (keyEvent.key === 'Escape') {
+                    keyEvent.preventDefault();
+                    cancelDrag();
+                }
+            };
+
+            preventSelectionHandler = (selectionEvent) => {
+                selectionEvent.preventDefault();
+            };
+
+            window.addEventListener('mousemove', dragMoveHandler, true);
+            window.addEventListener('mouseup', dragUpHandler, true);
+            window.addEventListener('keydown', dragKeyHandler, true);
+            document.addEventListener('selectstart', preventSelectionHandler, true);
+        }
+
+        function bumpUsage(label) {
+            if (!vault || !label) return;
+            const profile = activeProfile();
+            if (!profile) return;
+
+            let match = null;
+            if (/ \(email\)$/i.test(label)) {
+                match = profile.items.find((item) => item.type === 'creds'
+                    && (item.label + ' (Email)').toLowerCase() === label.toLowerCase());
+            } else if (/ \(pass\)$/i.test(label)) {
+                match = profile.items.find((item) => item.type === 'creds'
+                    && (item.label + ' (Pass)').toLowerCase() === label.toLowerCase());
+            } else {
+                match = profile.items.find((item) => item.type !== 'creds'
+                    && item.label.toLowerCase() === label.toLowerCase());
+            }
+            if (!match) return;
+
+            match.useCount = Math.min(1000000, (match.useCount || 0) + 1);
+            renderVault();
+            persistVault().catch(() => {});
+        }
+
+        function showFillResult(message) {
+            if (!message || message.session === fillResultSession) return;
+            fillResultSession = message.session;
+
+            if (message.ok) bumpUsage(message.label);
+
+            const label = message.label ? '"' + message.label + '"' : 'field';
+
+            if (message.ok) {
+                showToast('Filled ' + label + '.', 'success');
+                return;
+            }
+
+            const reasons = {
+                'no-file': 'No file is attached to this field.',
+                'not-matched': 'Could not match that value to the field options.',
+                'not-a-field': 'Drop onto a form field.',
+                'not-supported': 'That field cannot be filled automatically.'
+            };
+
+            showToast(reasons[message.reason] || 'Could not fill that field.', 'error');
+        }
+
+        /* -------------------------------------------------------------- */
+        /* import / export                                                */
+        /* -------------------------------------------------------------- */
+
+        function downloadJson(value, filename) {
+            const blob = new Blob([JSON.stringify(value, null, 2)], { type: 'application/json' });
+            const url = URL.createObjectURL(blob);
+            const anchor = document.createElement('a');
+            anchor.href = url;
+            anchor.download = filename;
+            anchor.style.display = 'none';
+            shadow.appendChild(anchor);
+            anchor.click();
+            anchor.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 5000);
+        }
+
+        async function exportVault() {
+            if (!vault) return;
+
+            const saved = await persistVault();
+            if (!saved) return;
+
+            try {
+                const response = await send({ action: 'vault_export' });
+                if (!response || response.error) {
+                    showToast(response && response.error === 'LOCKED'
+                        ? 'Unlock the vault before exporting.'
+                        : 'Could not export the backup.', 'error');
+                    return;
+                }
+
+                const date = new Date().toISOString().slice(0, 10);
+                downloadJson(response.backup, 'infotray-encrypted-backup-' + date + '.json');
+                showToast('Encrypted backup downloaded. Keep the password safe.', 'success');
+            } catch (_) {
+                showToast('Could not export the backup.', 'error');
+            }
+        }
+
+        async function importVaultFile(file) {
+            if (!file) return;
+
+            let backup;
+            try {
+                const text = await file.text();
+                backup = JSON.parse(text);
+            } catch (_) {
+                showToast('That file is not a valid Infotray backup.', 'error');
+                return;
+            }
+
+            if (!backup || !backup.blob || backup.kind !== 'encrypted-vault') {
+                if (!backup || typeof backup !== 'object' || !backup.kdf) {
+                    showToast('That file is not a valid Infotray backup.', 'error');
+                    return;
+                }
+            }
+
+            const confirmed = await askConfirm(
+                'Importing a backup replaces the vault in this browser. Continue?',
+                'Import encrypted backup'
+            );
+            if (!confirmed) return;
+
+            const password = await askPrompt(
+                'Backup password',
+                'Enter the master password that was used for this backup.',
+                '',
+                'password',
+                'Backup password'
+            );
+            if (password == null) return;
+
+            try {
+                const response = await send({
+                    action: 'vault_import',
+                    backup: backup,
+                    password
+                });
+
+                if (!response || response.error) {
+                    if (response && response.error === 'BAD_PASSWORD') {
+                        showToast('Wrong password for this backup.', 'error');
+                    } else if (response && response.error === 'BAD_BACKUP') {
+                        showToast('That backup file is not valid.', 'error');
+                    } else {
+                        showToast('Could not import the backup.', 'error');
+                    }
+                    return;
+                }
+                if (!vault) return;
+
+                setVault(response.vault);
+                setView('vault');
+                touchActivity();
+                showToast('Encrypted backup imported.', 'success');
+            } catch (_) {
+                showToast('Could not import the backup.', 'error');
+            }
+        }
+
+        /* -------------------------------------------------------------- */
+        /* visibility / open-close                                        */
+        /* -------------------------------------------------------------- */
+
+        function setOpen(open) {
+            const next = !!open;
+            if (next) applyTrayGeometry();
+            if (!next) cancelTrayGesture();
+            isOpen = next;
+
+            tray.classList.toggle('closed', !isOpen);
+            pill.classList.toggle('hidden', isOpen);
+
+            if (isOpen) {
+                touchActivity();
+                buildGlass();
+                setTimeout(() => {
+                    if (authView.classList.contains('active')) authPass.focus();
+                    else if (!editorView.classList.contains('active')) tray.focus({ preventScroll: true });
+                }, 380);
+            } else {
+                cancelDrag();
+                const active = shadow.activeElement;
+                if (active && active !== shadow.body && tray.contains(active)) {
+                    try { pill.focus({ preventScroll: true }); } catch (_) { /* ignore */ }
+                }
+            }
+        }
+
+        function toggle() {
+            setOpen(!isOpen);
+        }
+
+        /* -------------------------------------------------------------- */
+        /* event wiring                                                   */
+        /* -------------------------------------------------------------- */
+
+        pill.addEventListener('click', () => setOpen(true));
+
+        /* Keep keystrokes inside the tray. Some pages install document-level
+           shortcuts that call preventDefault() for printable keys; key events
+           cross the closed shadow boundary, so without this guard those page
+           handlers also swallow typing in the tray's own fields. */
+        const isTypingField = (node) => !!node
+            && (node.tagName === 'INPUT' || node.tagName === 'TEXTAREA' || node.tagName === 'SELECT');
+
+        ['keydown', 'keypress', 'keyup', 'beforeinput'].forEach((type) => {
+            root.addEventListener(type, (event) => {
+                if (!isTypingField(event.target)) return;
+                // Let Tab and Escape through so the modal focus trap and any
+                // extension-level key handling still see them.
+                if (event.key === 'Tab' || event.key === 'Escape') return;
+                event.stopPropagation();
+                if (type === 'keydown' && vault) touchActivity();
+            }, false);
+        });
+
+        /* Focus fields ourselves on press. Pages that cancel pointerdown or
+           mousedown defaults (custom scroll hosts, canvas apps) also cancel the
+           browser's implicit focus, which leaves the field unfocused so keys go
+           nowhere. This is also the fallback when a native or overlay scrollbar
+           sits on painted coordinates inside the password field. */
+        root.addEventListener('pointerdown', (event) => {
+            if (event.button !== 0) return;
+
+            if (isTypingField(event.target)) {
+                if (shadow.activeElement !== event.target) {
+                    try { event.target.focus({ preventScroll: true }); } catch (_) { /* ignore */ }
+                }
+                return;
+            }
+
+            if (!authView.classList.contains('active')) return;
+
+            const rect = authPass.getBoundingClientRect();
+            if (event.clientX < rect.left || event.clientX > rect.right) return;
+            if (event.clientY < rect.top || event.clientY > rect.bottom) return;
+            if (shadow.activeElement === authPass) return;
+
+            try { authPass.focus({ preventScroll: true }); } catch (_) { /* ignore */ }
+        }, true);
+
+        wireTrayGeometry();
+
+        // A missed pointerup (window switch, alt-tab) must not leave a capture
+        // or a drag ghost behind; otherwise the next press is eaten.
+        window.addEventListener('blur', () => {
+            cancelTrayGesture();
+            cancelDrag();
+        });
+        document.addEventListener('visibilitychange', () => {
+            if (!document.hidden) return;
+            cancelTrayGesture();
+            cancelDrag();
+        });
+
+        // Belt-and-braces handle trigger. Chromium occasionally misreports hit
+        // testing for elements inside a closed shadow root that sits against the
+        // viewport edge, so a pointerdown near the painted handle opens the tray
+        // even when the synthetic click never reaches the button.
+        document.addEventListener('pointerdown', (event) => {
+            if (event.button !== 0 || isOpen) return;
+            if (event.clientX < window.innerWidth - 64) return;
+            if (Math.abs(event.clientY - window.innerHeight / 2) > 90) return;
+            setOpen(true);
+        }, true);
+
+        minimizeButton.addEventListener('click', () => setOpen(false));
+        themeButton.addEventListener('click', cycleTheme);
+        lockButton.addEventListener('click', async () => {
+            if (!vault) return;
+            await send({ action: 'vault_lock' }).catch(() => {});
+            lockUI(false);
+            showToast('Vault locked.', 'info');
+        });
+
+        undoButton.addEventListener('click', () => undo());
+
+        authSubmit.addEventListener('click', submitAuth);
+        authPass.addEventListener('keydown', (event) => {
+            if (event.key === 'Enter') {
+                event.preventDefault();
+                submitAuth();
+            }
+        });
+        authConfirm.addEventListener('keydown', (event) => {
+            if (event.key === 'Enter') {
+                event.preventDefault();
+                submitAuth();
+            }
+        });
+        authImport.addEventListener('click', () => importFile.click());
+
+        profileButton.addEventListener('click', (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            openProfileMenu();
+        });
+
+        document.addEventListener('pointerdown', (event) => {
+            if (profileMenu.hidden) return;
+
+            // A composed path seen from outside the closed shadow root stops at
+            // the host, so it never contains the menu itself. Hit-test inside
+            // the shadow instead; otherwise every press on a menu row is treated
+            // as an outside click and closes the menu before its click fires.
+            let hit = null;
+            try { hit = shadow.elementFromPoint(event.clientX, event.clientY); } catch (_) { /* ignore */ }
+            if (hit && (profileMenu.contains(hit) || profileButton.contains(hit))) return;
+
+            closeProfileMenu();
+        }, true);
+
+        addButton.addEventListener('click', () => openEditor(-1));
+        cancelButton.addEventListener('click', closeEditor);
+        submitButton.addEventListener('click', saveEditor);
+
+        addFieldButton.addEventListener('click', () => {
+            const pair = createPair();
+            pair.label.focus();
+        });
+
+        profileImportFile.addEventListener('change', async () => {
+            const file = profileImportFile.files && profileImportFile.files[0];
+            profileImportFile.value = '';
+            if (!file) return;
+            await importProfileFile(file);
+        });
+
+        importFile.addEventListener('change', async () => {
+            const file = importFile.files && importFile.files[0];
+            importFile.value = '';
+            if (!file) return;
+            await importVaultFile(file);
+        });
+
+        /* activity + keyboard ------------------------------------------- */
+
+        mounted.host.addEventListener('pointerdown', () => {
+            if (vault) touchActivity();
+        }, true);
+
+        mounted.host.addEventListener('keydown', () => {
+            if (vault) touchActivity();
+        }, true);
+
+        mounted.host.addEventListener('keydown', (event) => {
+            if (event.key === 'Tab' && !modal.hidden) {
+                const focusables = [modalInput, modalCancel, modalOk].filter((node) => (
+                    node && !node.classList.contains('it-hidden') && !node.disabled
+                ));
+                if (!focusables.length) return;
+
+                const active = shadow.activeElement;
+                const index = focusables.indexOf(active);
+                const next = event.shiftKey
+                    ? focusables[(index <= 0 ? focusables.length : index) - 1]
+                    : focusables[(index + 1) % focusables.length];
+
+                event.preventDefault();
+                next.focus();
+                return;
+            }
+
+            if (event.key !== 'Escape') return;
+
+            if (!modal.hidden) {
+                event.preventDefault();
+                closeModal(modalMode === 'prompt' ? null : false);
+                return;
+            }
+
+            if (pendingDrag) {
+                cancelDrag();
+                return;
+            }
+
+            if (editorView.classList.contains('active')) {
+                event.preventDefault();
+                closeEditor();
+                return;
+            }
+
+            if (!profileMenu.hidden) {
+                event.preventDefault();
+                closeProfileMenu();
+                return;
+            }
+
+            if (isOpen) {
+                event.preventDefault();
+                setOpen(false);
+            }
+        }, true);
+
+        document.addEventListener('visibilitychange', () => {
+            if (!document.hidden && vault && Date.now() - lastActivity > AUTO_LOCK_MS) {
+                autoLock();
+            }
+        });
+
+        /* -------------------------------------------------------------- */
+        /* public API + boot                                              */
+        /* -------------------------------------------------------------- */
+
+        ui = {
+            toggle,
+            onLocked,
+            showFillResult
+        };
+
+        setView('auth');
+        hydrateIcons(shadow);
+        resolvedTheme = detectTheme();
+        applyTheme();
+        syncReveal();
+        setOpen(false);
+
+        if (themeQuery) {
+            try {
+                themeQuery.addEventListener('change', () => {
+                    if (themePref !== 'auto') return;
+                    const next = detectTheme();
+                    if (next !== resolvedTheme) {
+                        resolvedTheme = next;
+                        applyTheme();
+                    }
+                });
+            } catch (_) {
+                /* older engines only support addListener */
+            }
+        }
+
+        // Media-query change events are unreliable in isolated worlds; poll as
+        // a cheap fallback so honouring the OS theme never needs a reload.
+        setInterval(() => {
+            if (themePref !== 'auto') return;
+            const next = detectTheme();
+            if (next !== resolvedTheme) {
+                resolvedTheme = next;
+                applyTheme();
+            }
+        }, 2500);
+
+        (async () => {
+            try {
+                const stored = await chrome.storage.local.get([ACTIVE_PROFILE_KEY, THEME_KEY]);
+                savedActiveProfileId = stored[ACTIVE_PROFILE_KEY] || null;
+                if (stored[THEME_KEY]) setThemePreference(stored[THEME_KEY], false);
+            } catch (_) {
+                savedActiveProfileId = null;
+            }
+            await refreshStatus();
+        })();
+
+        // Keep a reference so older code paths do not collect the tray accidentally.
+        void tray;
+    }
+
+    initUI();
+})();
