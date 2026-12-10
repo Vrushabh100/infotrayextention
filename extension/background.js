@@ -9,6 +9,9 @@
 
 'use strict';
 
+/* Classic service worker: load public runtime configuration at top level. */
+importScripts('config.js');
+
 /*
  * Infotray background service worker
  * --------------------------------------
@@ -22,6 +25,24 @@ const VAULT_KEY = 'infotray_vault_enc_v1';
 const LEGACY_KEY = 'infotray_vault';
 const SESSION_KEY = 'infotray_session_key';
 const SESSION_ACTIVITY = 'infotray_session_activity';
+
+const AUTH_KEY = 'infotray_auth_enc_v1';
+const DEVICE_ID_KEY = 'infotray_device_id';
+const USAGE_KEY = 'infotray_usage_v1';
+const AUTH_FLOW_KEY = 'infotray_auth_flow_v1';
+
+const API_TIMEOUT_MS = 20000;
+const LOGOUT_TIMEOUT_MS = 5000;
+const AUTH_ERROR_CODES = new Set(['AUTH_REQUIRED', 'INVALID_TOKEN', 'TOKEN_REVOKED']);
+
+const INFOTRAY_CONFIG = self.INFOTRAY_CONFIG || {};
+const API_BASE = typeof INFOTRAY_CONFIG.API_BASE === 'string'
+    ? INFOTRAY_CONFIG.API_BASE.replace(/\/+$/, '')
+    : '';
+const GOOGLE_CLIENT_ID = typeof INFOTRAY_CONFIG.GOOGLE_CLIENT_ID === 'string'
+    ? INFOTRAY_CONFIG.GOOGLE_CLIENT_ID
+    : '';
+const EXTENSION_VERSION = chrome.runtime.getManifest().version;
 
 /* Device-bound key: a non-extractable AES-GCM key kept in IndexedDB. The
  * password-encrypted vault is wrapped inside a second AES-GCM layer sealed
@@ -346,6 +367,533 @@ function emptyVault() {
 }
 
 /* ------------------------------------------------------------------ */
+/* account auth + API                                                  */
+/* ------------------------------------------------------------------ */
+
+/*
+ * Google OAuth setup (public values only):
+ * The Google Cloud OAuth client for this extension must allow the redirect URI
+ *   https://plhfdejgildalnehgcmpiaoajooedgpc.chromiumapp.org/
+ * which is what chrome.identity.getRedirectURL() returns for the extension ID
+ * pinned by the manifest "key". The OAuth client is a public client: only its
+ * client ID ships (in config.js). Never put a Google OAuth client secret in
+ * the extension; it cannot be kept secret there and must stay server-side.
+ */
+
+const TOP_FRAME_ONLY = new Set([
+    'account_status',
+    'account_login_google',
+    'account_validate_referral',
+    'account_redeem_code',
+    'account_refresh',
+    'account_logout',
+    'account_create_checkout',
+    'account_payment_status',
+    'account_bug_report',
+    'usage_get',
+    'usage_increment'
+]);
+
+let deviceIdCache = null;
+let authSessionCache = null;
+let authSessionReady = false;
+let usageWriteChain = Promise.resolve();
+
+function safeMessage(value, fallback) {
+    const text = typeof value === 'string' ? value.trim() : '';
+    return (text || fallback || 'Request failed.').slice(0, 240);
+}
+
+function toEpochMs(value) {
+    if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+        return value < 1e12 ? Math.round(value * 1000) : Math.round(value);
+    }
+    if (typeof value === 'string' && value) {
+        const numeric = Number(value);
+        if (Number.isFinite(numeric) && numeric > 0) return toEpochMs(numeric);
+        const parsed = Date.parse(value);
+        if (Number.isFinite(parsed)) return parsed;
+    }
+    return 0;
+}
+
+function normalizeAuthSession(value) {
+    if (!value || typeof value !== 'object') return null;
+    if (typeof value.token !== 'string' || !value.token) return null;
+
+    const expiresAt = toEpochMs(value.expiresAt);
+    if (!expiresAt || expiresAt <= Date.now()) return null;
+
+    return {
+        token: value.token,
+        expiresAt,
+        user: value.user && typeof value.user === 'object' ? value.user : null,
+        plan: value.plan === undefined ? null : value.plan,
+        savedAt: Number(value.savedAt) || Date.now()
+    };
+}
+
+function referralCodeValue(value) {
+    if (typeof value !== 'string') return '';
+    return value.trim().slice(0, 64);
+}
+
+function base64UrlEncode(bytes) {
+    return bytesToBase64(bytes)
+        .replace(/\+/g, '-')
+        .replace(/\//g, '_')
+        .replace(/=+$/g, '');
+}
+
+async function pkceChallenge(verifier) {
+    const digest = await crypto.subtle.digest('SHA-256', textEncoder.encode(verifier));
+    return base64UrlEncode(new Uint8Array(digest));
+}
+
+function parseOAuthRedirect(value) {
+    try {
+        const url = new URL(String(value));
+        const params = new URLSearchParams(url.search);
+        if (url.hash && url.hash.length > 1) {
+            const hashParams = new URLSearchParams(url.hash.slice(1));
+            hashParams.forEach((item, key) => {
+                if (!params.has(key)) params.set(key, item);
+            });
+        }
+        return params;
+    } catch (_) {
+        return null;
+    }
+}
+
+function authFlowError(error) {
+    const text = error && error.message ? String(error.message) : '';
+    if (/cancel|denied|did not approve|closed/i.test(text)) {
+        return { ok: false, code: 'AUTH_CANCELLED', message: 'Google sign-in was cancelled.' };
+    }
+    return { ok: false, code: 'AUTH_FLOW_FAILED', message: 'Google sign-in could not be completed.' };
+}
+
+function isAllowedCheckoutUrl(value) {
+    if (typeof value !== 'string' || !value) return false;
+    try {
+        const target = new URL(value);
+        const base = new URL(API_BASE);
+        return target.protocol === 'https:' &&
+            target.origin === base.origin &&
+            value.startsWith(API_BASE);
+    } catch (_) {
+        return false;
+    }
+}
+
+async function getDeviceId() {
+    if (deviceIdCache) return deviceIdCache;
+
+    try {
+        const stored = await chrome.storage.local.get(DEVICE_ID_KEY);
+        const existing = stored[DEVICE_ID_KEY];
+        if (typeof existing === 'string' && existing) {
+            deviceIdCache = existing;
+            return existing;
+        }
+    } catch (_) {
+        /* fall through and create a new id */
+    }
+
+    const id = crypto.randomUUID();
+    deviceIdCache = id;
+    try {
+        await chrome.storage.local.set({ [DEVICE_ID_KEY]: id });
+    } catch (_) {
+        /* memory-only fallback for this worker lifetime */
+    }
+    return id;
+}
+
+async function readAuthRaw() {
+    try {
+        const stored = await chrome.storage.local.get(AUTH_KEY);
+        const raw = stored[AUTH_KEY];
+        if (!raw || typeof raw !== 'object' || raw.v !== 1) return null;
+        if (typeof raw.iv !== 'string' || typeof raw.data !== 'string') return null;
+        return raw;
+    } catch (_) {
+        return null;
+    }
+}
+
+async function clearAuthSession() {
+    authSessionCache = null;
+    authSessionReady = true;
+    try {
+        await chrome.storage.local.remove(AUTH_KEY);
+    } catch (_) {
+        /* ignore */
+    }
+}
+
+async function storeAuthSession(session) {
+    const deviceKey = await getDeviceKey(true);
+    if (!deviceKey) throw new Error('device key unavailable');
+
+    const payload = await encryptJson(session, deviceKey);
+    await chrome.storage.local.set({
+        [AUTH_KEY]: {
+            v: 1,
+            iv: payload.iv,
+            data: payload.data,
+            updatedAt: Date.now()
+        }
+    });
+
+    authSessionCache = session;
+    authSessionReady = true;
+}
+
+async function loadAuthSession() {
+    if (authSessionReady) return authSessionCache;
+    authSessionReady = true;
+
+    const raw = await readAuthRaw();
+    if (!raw) {
+        authSessionCache = null;
+        return null;
+    }
+
+    const deviceKey = await getDeviceKey(false);
+    if (!deviceKey) {
+        authSessionCache = null;
+        return null;
+    }
+
+    let session = null;
+    try {
+        session = normalizeAuthSession(
+            await decryptJson({ iv: raw.iv, data: raw.data }, deviceKey)
+        );
+    } catch (_) {
+        session = null;
+    }
+
+    if (!session) {
+        await clearAuthSession();
+        return null;
+    }
+
+    authSessionCache = session;
+    return session;
+}
+
+async function apiFetch(path, options = {}) {
+    if (!API_BASE || !/^https:\/\//i.test(API_BASE)) {
+        return { ok: false, code: 'CONFIG_ERROR', message: 'Infotray is not configured.' };
+    }
+
+    const method = options.method || 'GET';
+    const useAuth = options.auth === true;
+    const timeoutMs = Number(options.timeoutMs) || API_TIMEOUT_MS;
+
+    let token = '';
+    if (useAuth) {
+        const session = await loadAuthSession();
+        if (!session) {
+            return {
+                ok: false,
+                code: 'AUTH_REQUIRED',
+                message: 'Sign in to continue.',
+                signedOut: true
+            };
+        }
+        token = session.token;
+    }
+
+    const headers = {
+        'Content-Type': 'application/json',
+        'X-Device-Id': await getDeviceId()
+    };
+    if (token) headers.Authorization = `Bearer ${token}`;
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+    try {
+        const response = await fetch(API_BASE + path, {
+            method,
+            headers,
+            body: options.body === undefined ? undefined : JSON.stringify(options.body),
+            credentials: 'omit',
+            cache: 'no-store',
+            signal: controller.signal
+        });
+
+        let data = null;
+        const rawText = await response.text();
+        if (rawText) {
+            try {
+                data = JSON.parse(rawText);
+            } catch (_) {
+                data = null;
+            }
+        }
+
+        if (!response.ok) {
+            const error = data && data.error && typeof data.error === 'object' ? data.error : {};
+            const code = typeof error.code === 'string' && error.code
+                ? error.code
+                : `HTTP_${response.status}`;
+
+            if (useAuth && (response.status === 401 || AUTH_ERROR_CODES.has(code))) {
+                await clearAuthSession();
+                return {
+                    ok: false,
+                    code: AUTH_ERROR_CODES.has(code) ? code : 'AUTH_REQUIRED',
+                    message: safeMessage(error.message, 'Your session expired. Sign in again.'),
+                    signedOut: true
+                };
+            }
+
+            return {
+                ok: false,
+                code,
+                message: safeMessage(error.message, 'Request failed.')
+            };
+        }
+
+        return {
+            ok: true,
+            status: response.status,
+            data: data && typeof data === 'object' ? data : {}
+        };
+    } catch (error) {
+        const timedOut = error && error.name === 'AbortError';
+        return {
+            ok: false,
+            code: timedOut ? 'TIMEOUT' : 'NETWORK',
+            message: timedOut ? 'The request timed out.' : 'Could not reach Infotray.'
+        };
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+async function refreshAuthSession() {
+    const response = await apiFetch('/api/auth/me', { method: 'GET', auth: true });
+    if (!response.ok) return response;
+
+    const session = await loadAuthSession();
+    if (!session) {
+        return {
+            ok: false,
+            code: 'AUTH_REQUIRED',
+            message: 'Sign in to continue.',
+            signedOut: true
+        };
+    }
+
+    const data = response.data || {};
+    const updated = {
+        ...session,
+        user: data.user && typeof data.user === 'object' ? data.user : session.user,
+        plan: data.plan !== undefined ? data.plan : session.plan,
+        savedAt: Date.now()
+    };
+
+    try {
+        await storeAuthSession(updated);
+    } catch (_) {
+        return { ok: false, code: 'STORAGE_ERROR', message: 'Could not refresh the session.' };
+    }
+
+    broadcastToAllTabs({ type: 'it_account_updated' });
+    return { ok: true, user: updated.user, plan: updated.plan };
+}
+
+async function loginWithGoogle(referralCode) {
+    if (!GOOGLE_CLIENT_ID) {
+        return { ok: false, code: 'CONFIG_ERROR', message: 'Google sign-in is not configured.' };
+    }
+
+    const state = base64UrlEncode(randomBytes(24));
+    const verifier = base64UrlEncode(randomBytes(48));
+    const challenge = await pkceChallenge(verifier);
+    const redirectUri = chrome.identity.getRedirectURL();
+
+    try {
+        await chrome.storage.session.set({
+            [AUTH_FLOW_KEY]: { state, verifier, createdAt: Date.now() }
+        });
+    } catch (_) {
+        return { ok: false, code: 'STORAGE_ERROR', message: 'Could not start Google sign-in.' };
+    }
+
+    const authUrl = new URL('https://accounts.google.com/o/oauth2/v2/auth');
+    authUrl.searchParams.set('client_id', GOOGLE_CLIENT_ID);
+    authUrl.searchParams.set('redirect_uri', redirectUri);
+    authUrl.searchParams.set('response_type', 'code');
+    authUrl.searchParams.set('scope', 'openid email profile');
+    authUrl.searchParams.set('code_challenge', challenge);
+    authUrl.searchParams.set('code_challenge_method', 'S256');
+    authUrl.searchParams.set('state', state);
+    authUrl.searchParams.set('prompt', 'select_account');
+
+    let redirectResult;
+    try {
+        redirectResult = await chrome.identity.launchWebAuthFlow({
+            url: authUrl.toString(),
+            interactive: true
+        });
+    } catch (error) {
+        try {
+            await chrome.storage.session.remove(AUTH_FLOW_KEY);
+        } catch (_) {
+            /* ignore */
+        }
+        return authFlowError(error);
+    }
+
+    let flow = null;
+    try {
+        const stored = await chrome.storage.session.get(AUTH_FLOW_KEY);
+        flow = stored[AUTH_FLOW_KEY] || null;
+        await chrome.storage.session.remove(AUTH_FLOW_KEY);
+    } catch (_) {
+        flow = null;
+    }
+
+    if (!flow || flow.state !== state || typeof flow.verifier !== 'string') {
+        return {
+            ok: false,
+            code: 'AUTH_STATE_MISMATCH',
+            message: 'Sign-in session expired. Try again.'
+        };
+    }
+
+    const params = parseOAuthRedirect(redirectResult);
+    if (!params) {
+        return {
+            ok: false,
+            code: 'AUTH_FLOW_FAILED',
+            message: 'Google sign-in returned an invalid response.'
+        };
+    }
+
+    if ((params.get('state') || '') !== flow.state) {
+        return {
+            ok: false,
+            code: 'AUTH_STATE_MISMATCH',
+            message: 'Sign-in session expired. Try again.'
+        };
+    }
+
+    const oauthError = params.get('error');
+    if (oauthError) {
+        return {
+            ok: false,
+            code: oauthError === 'access_denied' ? 'AUTH_CANCELLED' : 'AUTH_FLOW_FAILED',
+            message: oauthError === 'access_denied'
+                ? 'Google sign-in was cancelled.'
+                : 'Google sign-in could not be completed.'
+        };
+    }
+
+    const code = params.get('code');
+    if (!code) {
+        return {
+            ok: false,
+            code: 'AUTH_FLOW_FAILED',
+            message: 'Google did not return an authorization code.'
+        };
+    }
+
+    const response = await apiFetch('/api/auth/google/code', {
+        method: 'POST',
+        body: {
+            code,
+            redirectUri,
+            codeVerifier: flow.verifier,
+            referralCode: referralCode || undefined,
+            deviceId: await getDeviceId(),
+            deviceName: 'Infotray Extension ' + EXTENSION_VERSION
+        }
+    });
+    if (!response.ok) return response;
+
+    const data = response.data || {};
+    const token = typeof data.token === 'string' ? data.token : '';
+    const expiresAt = toEpochMs(data.expiresAt);
+    if (!token || !expiresAt) {
+        return { ok: false, code: 'BAD_AUTH_RESPONSE', message: 'Sign-in could not be completed.' };
+    }
+
+    const session = {
+        token,
+        expiresAt,
+        user: data.user && typeof data.user === 'object' ? data.user : null,
+        plan: data.plan === undefined ? null : data.plan,
+        savedAt: Date.now()
+    };
+
+    try {
+        await storeAuthSession(session);
+    } catch (_) {
+        return { ok: false, code: 'STORAGE_ERROR', message: 'Could not save the sign-in session.' };
+    }
+
+    broadcastToAllTabs({ type: 'it_account_updated' });
+
+    const result = { ok: true, user: session.user, plan: session.plan };
+    if (typeof data.appliedReferral === 'string' && data.appliedReferral) {
+        result.appliedReferral = data.appliedReferral;
+    }
+    return result;
+}
+
+function normalizeUsage(raw) {
+    const drags = raw && Number.isFinite(Number(raw.drags))
+        ? Math.max(0, Math.floor(Number(raw.drags)))
+        : 0;
+    return { drags };
+}
+
+async function readUsage() {
+    try {
+        const stored = await chrome.storage.local.get(USAGE_KEY);
+        return normalizeUsage(stored[USAGE_KEY]);
+    } catch (_) {
+        return { drags: 0 };
+    }
+}
+
+function incrementUsage(counter) {
+    if (counter !== 'drags') {
+        return Promise.resolve({
+            ok: false,
+            code: 'BAD_COUNTER',
+            message: 'Unknown usage counter.'
+        });
+    }
+
+    const run = usageWriteChain.then(async () => {
+        const usage = await readUsage();
+        const next = { drags: usage.drags + 1 };
+
+        try {
+            await chrome.storage.local.set({
+                [USAGE_KEY]: { v: 1, drags: next.drags, updatedAt: Date.now() }
+            });
+        } catch (_) {
+            return { ok: false, code: 'STORAGE_ERROR', message: 'Could not update usage.' };
+        }
+
+        return { ok: true, usage: next };
+    });
+
+    usageWriteChain = run.catch(() => {});
+    return run;
+}
+
+/* ------------------------------------------------------------------ */
 /* messaging                                                           */
 /* ------------------------------------------------------------------ */
 
@@ -371,6 +919,16 @@ function sendToTopFrame(tabId, message) {
 
 async function handleMessage(request, sender) {
     if (!request || typeof request !== 'object') return { error: 'BAD_REQUEST' };
+
+    if (TOP_FRAME_ONLY.has(request.action)) {
+        if (!sender || sender.id !== chrome.runtime.id || sender.frameId !== 0) {
+            return {
+                ok: false,
+                code: 'FORBIDDEN',
+                message: 'This action is only available in the top frame.'
+            };
+        }
+    }
 
     switch (request.action) {
         case 'vault_status': {
@@ -615,6 +1173,206 @@ async function handleMessage(request, sender) {
             return { ok: true, vault };
         }
 
+        case 'account_status': {
+            const session = await loadAuthSession();
+            return {
+                ok: true,
+                signedIn: !!session,
+                user: session ? session.user : null,
+                plan: session ? session.plan : null
+            };
+        }
+
+        case 'account_login_google': {
+            return loginWithGoogle(referralCodeValue(request.referralCode));
+        }
+
+        case 'account_validate_referral': {
+            const code = referralCodeValue(request.code);
+            if (!code) {
+                return { ok: false, code: 'VALIDATION_ERROR', message: 'Enter a referral code.' };
+            }
+
+            const response = await apiFetch('/api/referral/validate', {
+                method: 'POST',
+                body: { code }
+            });
+            if (!response.ok) return response;
+
+            const data = response.data || {};
+            const valid = data.valid === true;
+            const usesLeft = Number.isFinite(Number(data.usesLeft))
+                ? Math.max(0, Number(data.usesLeft))
+                : 0;
+
+            return {
+                ok: true,
+                valid,
+                code: typeof data.code === 'string' ? data.code : code,
+                plan: data.plan === undefined ? null : data.plan,
+                usesLeft,
+                message: safeMessage(
+                    data.message,
+                    valid ? 'Referral code is valid.' : 'Referral code is not valid.'
+                )
+            };
+        }
+
+        case 'account_redeem_code': {
+            const code = referralCodeValue(request.code);
+            if (!code) {
+                return { ok: false, code: 'VALIDATION_ERROR', message: 'Enter a referral code.' };
+            }
+
+            const appliedResponse = await apiFetch('/api/referral/apply', {
+                method: 'POST',
+                auth: true,
+                body: { code }
+            });
+            if (!appliedResponse.ok) return appliedResponse;
+
+            const refreshed = await refreshAuthSession();
+            if (!refreshed.ok) return refreshed;
+
+            const appliedData = appliedResponse.data || {};
+            const applied = appliedData.applied === true;
+
+            return {
+                ok: true,
+                applied,
+                plan: refreshed.plan,
+                message: safeMessage(
+                    appliedData.message,
+                    applied ? 'Referral applied.' : 'Referral already applied.'
+                )
+            };
+        }
+
+        case 'account_refresh': {
+            return refreshAuthSession();
+        }
+
+        case 'account_logout': {
+            const session = await loadAuthSession();
+            if (session) {
+                await apiFetch('/api/auth/logout', {
+                    method: 'POST',
+                    auth: true,
+                    body: {},
+                    timeoutMs: LOGOUT_TIMEOUT_MS
+                });
+            }
+
+            await clearAuthSession();
+            broadcastToAllTabs({ type: 'it_account_updated' });
+            return { ok: true, signedIn: false };
+        }
+
+        case 'account_create_checkout': {
+            const response = await apiFetch('/api/payments/create-order', {
+                method: 'POST',
+                auth: true,
+                body: { plan: 'pro' }
+            });
+            if (!response.ok) return response;
+
+            const data = response.data || {};
+            const checkoutUrl = typeof data.checkoutUrl === 'string' ? data.checkoutUrl : '';
+            if (!isAllowedCheckoutUrl(checkoutUrl)) {
+                return { ok: false, code: 'BAD_CHECKOUT_URL', message: 'Checkout link is invalid.' };
+            }
+
+            try {
+                await chrome.tabs.create({ url: checkoutUrl });
+            } catch (_) {
+                return { ok: false, code: 'CHECKOUT_OPEN_FAILED', message: 'Could not open checkout.' };
+            }
+
+            return {
+                ok: true,
+                orderId: typeof data.orderId === 'string' ? data.orderId : null,
+                amount: Number.isFinite(Number(data.amount)) ? Number(data.amount) : null,
+                mode: typeof data.mode === 'string' ? data.mode : null,
+                checkoutUrl
+            };
+        }
+
+        case 'account_payment_status': {
+            const orderId = typeof request.orderId === 'string'
+                ? request.orderId.trim().slice(0, 120)
+                : '';
+            if (!orderId) {
+                return { ok: false, code: 'VALIDATION_ERROR', message: 'Order id is required.' };
+            }
+
+            const response = await apiFetch(
+                '/api/payments/status?orderId=' + encodeURIComponent(orderId),
+                { method: 'GET', auth: true }
+            );
+            if (!response.ok) return response;
+
+            const data = response.data || {};
+            const status = typeof data.status === 'string' ? data.status : 'unknown';
+            let plan = data.plan === undefined ? null : data.plan;
+
+            if (status.toLowerCase() === 'paid') {
+                const refreshed = await refreshAuthSession();
+                if (!refreshed.ok) {
+                    if (refreshed.signedOut) return refreshed;
+                } else {
+                    plan = refreshed.plan;
+                }
+            }
+
+            return { ok: true, status, plan };
+        }
+
+        case 'account_bug_report': {
+            const description = typeof request.description === 'string'
+                ? request.description.trim()
+                : '';
+            if (!description) {
+                return { ok: false, code: 'VALIDATION_ERROR', message: 'Describe the problem first.' };
+            }
+            if (description.length < 10) {
+                return { ok: false, code: 'VALIDATION_ERROR', message: 'Describe the problem in at least 10 characters.' };
+            }
+
+            const payload = {
+                source: 'extension',
+                description: description.slice(0, 4000),
+                appVersion: typeof request.appVersion === 'string' && request.appVersion.trim()
+                    ? request.appVersion.trim().slice(0, 32)
+                    : EXTENSION_VERSION,
+                platform: typeof request.platform === 'string' && request.platform.trim()
+                    ? request.platform.trim().slice(0, 120)
+                    : (typeof navigator !== 'undefined' && navigator.userAgent
+                        ? String(navigator.userAgent).slice(0, 120)
+                        : 'unknown')
+            };
+
+            const response = await apiFetch('/api/bug-reports', {
+                method: 'POST',
+                auth: true,
+                body: payload
+            });
+            if (!response.ok) return response;
+
+            const data = response.data || {};
+            return {
+                ok: true,
+                id: data.id || data._id || data.reportId || null
+            };
+        }
+
+        case 'usage_get': {
+            return { ok: true, usage: await readUsage() };
+        }
+
+        case 'usage_increment': {
+            return incrementUsage(request.counter);
+        }
+
         case 'it_relay': {
             const tabId = sender && sender.tab && sender.tab.id;
             if (tabId == null || !request.payload) return { ok: false };
@@ -637,12 +1395,25 @@ async function handleMessage(request, sender) {
 }
 
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
+    if (!sender || sender.id !== chrome.runtime.id) {
+        sendResponse({
+            ok: false,
+            error: 'UNAUTHORIZED',
+            code: 'UNAUTHORIZED',
+            message: 'Invalid sender.'
+        });
+        return false;
+    }
+
     handleMessage(request, sender)
         .then(sendResponse)
-        .catch((error) => {
+        .catch(() => {
+            /* Never forward raw error text: it can contain request details. */
             sendResponse({
+                ok: false,
                 error: 'INTERNAL',
-                message: error && error.message ? error.message : String(error)
+                code: 'INTERNAL',
+                message: 'Something went wrong.'
             });
         });
     return true;

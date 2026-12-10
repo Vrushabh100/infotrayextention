@@ -8,7 +8,7 @@ Infotray
 
 ## Short description (max 132 characters)
 
-Encrypted identity vault with liquid-glass autofill. Drag saved fields onto any form — nothing leaves your device.
+Encrypted local vault with glass drag-to-fill. Optional Google account for plans and Pro. Vault contents stay on your device.
 
 ## Single purpose
 
@@ -16,9 +16,14 @@ Store personal form data in an encrypted local vault and fill it into web forms 
 
 ## Detailed description
 
-Infotray is a private, offline vault for the details you retype every day: names, phone
+Infotray is an encrypted identity vault for the details you retype every day: names, phone
 numbers, card numbers, logins, documents and IDs. Open the glass tray with Alt + I, then drag a
-saved field straight onto any text input or file upload. No copy-paste, no page reloads, no accounts.
+saved field straight onto any text input or file upload. No copy-paste, no page reloads.
+
+The vault is local and encrypted. The first two fields work without an account. Google sign-in
+is optional and is needed for additional fields, plans, referrals, Pro and bug reports. Those
+account actions contact the Infotray backend only when you start them; vault field names,
+values, files and decryption material are never sent.
 
 BUILT FOR PRIVACY
 • AES-GCM 256 encryption at rest
@@ -27,7 +32,15 @@ BUILT FOR PRIVACY
 • Master password is never stored and never leaves the device
 • Encryption key lives in memory only and is cleared on lock
 • Auto-locks after 5 minutes of inactivity
-• No servers, no analytics, no telemetry, no remote code
+• The vault and fill engine make no network requests
+• Account actions run only when you start them
+• No analytics or telemetry in the extension; no remote code
+
+ACCOUNT AND PLANS
+• Optional Google sign-in from the extension account sheet
+• Free: 2 profiles, 10 saved fields (2 while signed out), 50 drag-to-fill drops, no file uploads
+• Pro: one-time ₹499 lifetime purchase with unlimited profiles, fields and drags, plus file uploads up to 2.5 MB each
+• Plan refresh, referral validate/redeem, Pro checkout and payment status, and bug reports send account, plan, referral, payment and bug-report metadata only
 
 FAST TO USE
 • Floating liquid-glass tray that stays out of the way
@@ -47,7 +60,8 @@ browser profile. The backup is useless without the password.
 
 WORKS WITH
 Chrome and Edge (Manifest V3), 102+. The tray is injected into normal web pages; browser-internal
-pages are intentionally excluded.
+pages are intentionally excluded. The website is download-only and does not host accounts,
+sign-in, checkout or payments.
 
 ## Category
 
@@ -59,24 +73,33 @@ English
 
 ## Permissions justification
 
-- `storage` — Stores the encrypted vault and local preferences (theme, active profile). No data is
-  transmitted. The device-bound wrapping key lives in the extension's IndexedDB and requires no
-  additional permission.
-- Content script on all sites — Renders the tray on the current page and fills the field you drop a
-  value onto. It reads only the target field at drop time; it does not collect page content or
+- `storage` — Stores the encrypted vault, preferences and the encrypted account session. Vault
+  contents are not transmitted. The device-bound wrapping key lives in the extension's IndexedDB
+  and requires no additional permission.
+- `identity` — Enables optional Google sign-in through `chrome.identity.launchWebAuthFlow` with
+  PKCE.
+- Host permission `https://infotrayserver-1.onrender.com/*` — Allows the account, plan, referral,
+  payment and bug-report API calls the user explicitly starts. Vault data is never included.
+- Content script on all sites — Renders the tray on the current page and fills the field you drop
+  a value onto. It reads only the target field at drop time; it does not collect page content or
   browsing history. Credential drops ask for site confirmation first.
 
 ## Privacy practices
 
-- Does the extension collect user data? **No.**
+- Does the extension collect user data? **Yes, limited account metadata only when you use the
+  optional account.** Google sign-in, plan refresh, referral validate/redeem, Pro
+  checkout/payment status and bug reports send account, plan, referral, payment and bug-report
+  metadata. Vault field names, values, files and decryption material are never collected or
+  transmitted.
 - Does it sell or transfer data to third parties? **No.**
 - Does it use data for purposes unrelated to the single purpose? **No.**
 - Does it use remote code? **No.**
 - Privacy policy: host `PRIVACY.md` at a public URL and paste it into the dashboard.
 
-Data handling summary: all vault data stays in `chrome.storage.local` on the user's device, sealed
-by a non-extractable device key in the extension's IndexedDB; the session key stays in
-`chrome.storage.session` (memory only). Portable backups are password-only by design.
+Data handling summary: all vault data stays in `chrome.storage.local` on the user's device,
+sealed by a non-extractable device key in the extension's IndexedDB; the session key stays in
+`chrome.storage.session` (memory only). The optional account session is stored encrypted under
+`infotray_auth_enc_v1` with the same device key. Portable backups are password-only by design.
 
 ## Assets
 
@@ -88,4 +111,4 @@ contain no personal data.
 
 ## Version
 
-Infotray 2.1.3 — see `extension/manifest.json`.
+Infotray 2.2.0 — see `extension/manifest.json`.

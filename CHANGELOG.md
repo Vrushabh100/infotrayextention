@@ -2,6 +2,32 @@
 
 All notable changes to Infotray. The extension version is the manifest version.
 
+## Infotray 2.2.0 — 10 December 2026
+
+- Extension-first release. The extension now owns the account sheet, plan and usage display,
+  referral entry, Pro purchase entry point, payment-status polling and bug reporting. The website
+  is a download-only surface.
+- Added optional Google sign-in with PKCE, a pinned extension ID
+  (`plhfdejgildalnehgcmpiaoajooedgpc`) and the public OAuth redirect URI
+  `https://plhfdejgildalnehgcmpiaoajooedgpc.chromiumapp.org/`.
+- Added `config.js` with public values only: backend base URL, public Google OAuth client ID and
+  extension version. No OAuth client secret or payment secret ships in the extension.
+- Manifest permissions are now `storage` and `identity`, plus the host permission
+  `https://infotrayserver-1.onrender.com/*`. The all-sites content script still provides the tray
+  and drag-to-fill.
+- The vault and fill engine still make no network requests. Network access is limited to explicit
+  account actions: sign-in, plan refresh, referral validation or redemption, Pro checkout and
+  payment status, and bug reports. Those actions send account, plan, referral, payment and
+  bug-report metadata, never vault fields, values, files or decryption material.
+- Free limits: 2 profiles, 10 saved fields (2 while signed out), 50 drag-to-fill drops, no file
+  uploads. Pro is a one-time ₹499 lifetime purchase with unlimited profiles, fields and drags plus
+  file uploads up to 2.5 MB each.
+- Added the backend-hosted checkout flow. Pro is activated on the extension account only after the
+  backend verifies payment.
+- Rebuilt the release package as `infotray-2.2.0.zip` with `manifest.json` at the ZIP root.
+- No changes to the vault format, PBKDF2/AES-GCM cryptography, device-bound key, encrypted
+  backups, auto-lock, site confirmation or KeyPress behavior.
+
 ## Infotray 2.1.3 — 9 December 2026
 
 - Added a full-width **Update profile** row above **Add profile** in the avatar menu. It edits the
@@ -10,7 +36,7 @@ All notable changes to Infotray. The extension version is the manifest version.
 - The per-profile pencil action is now labelled **Update profile** for consistency. It still edits
   the profile on that row.
 - No cryptography, vault-format, attachment, storage-key, or permission changes. The extension
-  remains fully local and offline.
+  remained fully local and offline in this version.
 - Hardened the vendored glass fallback so the content script never attempts a page-origin
   worker; the tray now makes no requests at all.
 - Profile updates now report success only after the encrypted vault is saved. A locked or failed

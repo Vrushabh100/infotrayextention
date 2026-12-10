@@ -1,42 +1,77 @@
 # Infotray — Privacy Policy
 
-Last updated: 9 December 2026
+Last updated: 10 December 2026
 
-Infotray ("the extension") is an offline, local-only password and identity vault. This policy
-explains exactly what the extension does with data.
+Infotray is an encrypted identity vault for desktop Chrome and Edge. Vault fields and files stay
+local and encrypted. An optional Google account adds plan, referral, purchase and bug-report
+features through the Infotray backend. This policy explains exactly what the extension stores,
+what those optional actions send, and what never leaves the device.
 
 ## Summary
 
-- Everything you save stays in your browser on your device.
-- Nothing is sent to a server. The extension makes no network requests.
+- Field names, values, attachments and the encrypted vault stay on your device.
+- The vault and fill engine make no network requests and contain no analytics, sync or remote
+  configuration.
+- Network access is limited to account actions you start from the extension: Google sign-in, plan
+  refresh, referral validation or redemption, Pro checkout and payment status, and bug reports.
+- Those actions send account, plan, referral, payment and bug-report metadata. They never send
+  vault contents, field values, attachments or decryption material.
 - The master password is never stored or transmitted.
 - The vault is encrypted with AES-GCM 256 and only decrypted in memory while unlocked.
+- The website at `https://infotray.aiplex.app` is download-only: it has no account, sign-in,
+  checkout, payment or backend calls.
 
-## What is stored
+## What is stored locally
 
-When you create a vault, the extension stores the following in `chrome.storage.local`, all inside the
-encrypted vault blob:
+When you create a vault, the extension stores the following in `chrome.storage.local`, all inside
+the encrypted vault blob:
 
 - Field labels, categories, pinned state and usage counters.
 - Values you enter (names, numbers, notes), login email/username and password pairs.
-- Optional attachments you add (for example an ID image), capped at 2.5 MB each.
+- Attachments you add with Pro (for example an ID image), capped at 2.5 MB each.
 - Optional domain restrictions for a field.
 - Encrypted vault bytes, KDF salt and IV. The ciphertext is the only copy of the vault contents.
 
-It also stores small preferences in `chrome.storage.local`: the active profile id and your theme
-choice.
+It also stores small preferences in `chrome.storage.local`: the active profile id, your theme
+choice, tray geometry, a random extension device id, local usage counters, and the encrypted
+account session. The account session is stored under `infotray_auth_enc_v1`, is sealed with the
+same non-extractable device key as the vault, and is separate from the vault: it cannot decrypt
+vault contents and the vault cannot be used as a session.
 
 A non-extractable AES-GCM **device key** is stored in the extension's IndexedDB and used to seal the
-stored vault. The key cannot be exported by page scripts; it stays in this browser profile.
+stored vault and account session. The key cannot be exported by page scripts; it stays in this
+browser profile.
 
-## What is not stored
+## What the optional account sends
 
-- Your master password.
-- The derived encryption key after locking, after 5 minutes of inactivity, or after the browser
-  session ends.
-- A list of sites you approved for filling: confirmation is remembered in memory for the current
-  page load only.
-- Browsing history, page contents, form values you did not save, or analytics.
+The account is optional. These requests happen only when you start the action:
+
+| Action | What is sent | Where it goes |
+|---|---|---|
+| Sign in with Google | Google identity token or OAuth code, optional referral code, random device id | Infotray backend |
+| Plan or account refresh | Bearer session token, device id | Infotray backend |
+| Referral validate or redeem | Referral code, Bearer session token, device id | Infotray backend |
+| Buy Pro | Bearer session token, plan id (`pro`), device id | Infotray backend and the payment provider's hosted checkout |
+| Payment status | Bearer session token, order id | Infotray backend |
+| Bug report | Your description, extension version, browser platform, device id, Bearer session token | Infotray backend |
+
+The backend stores the Google account identity needed for sign-in (Google id, email, verified
+status, name, profile photo), a derived username, plan and referral state, payment order and status,
+device id and last-login time. Payment amounts, currency and status are handled server-side by the
+payment provider; the extension never receives card or payment credentials. These records do not
+include vault field names, field values, attachments or decryption material.
+
+The backend session token (JWT) is stored locally inside the extension in encrypted form. Signing
+out clears it. It is not a website cookie and cannot unlock the vault.
+
+## What is not stored or sent
+
+- Your master password, derived key, or any password verifier.
+- Vault field names, field values, attachments, encryption keys or backup contents — never sent to
+  the website or backend.
+- Browsing history, page contents or form values you did not save.
+- Analytics, telemetry or advertising identifiers from the extension. Website analytics run only on
+  the website, not inside the vault or fill engine.
 
 ## Encryption
 
@@ -50,24 +85,40 @@ stored vault. The key cannot be exported by page scripts; it stays in this brows
 
 ## Permissions
 
-- **`storage`** — required to keep the encrypted vault and preferences.
+- **`storage`** — required to keep the encrypted vault, preferences and encrypted account session.
+- **`identity`** — required for optional Google sign-in through the browser's OAuth flow.
+- **`https://infotrayserver-1.onrender.com/*` host permission** — required for the optional account,
+  plan, referral, payment and bug-report API calls described above.
 - **Content script on all sites** — required to show the tray and to fill fields on the page you are
   visiting. The script only reads the field you drop a value onto and does not collect page data.
 
+The extension ships no OAuth client secret. Its public Google OAuth client ID, backend URL and
+version live in `config.js`. The pinned extension ID
+`plhfdejgildalnehgcmpiaoajooedgpc` and redirect URI
+`https://plhfdejgildalnehgcmpiaoajooedgpc.chromiumapp.org/` are public setup values, not secrets.
+
 ## Network and third parties
 
-The extension contains no analytics, no advertising, no remote configuration and no telemetry. It
-does not load remote code. The only external component is the vendored, packaged liquid-glass
-rendering engine (`liquid-glass.js`), which runs locally.
+The vault and fill engine contain no analytics, advertising, remote configuration or telemetry and
+do not load remote code. The only external component in that path is the vendored, packaged
+liquid-glass rendering engine (`liquid-glass.js`), which runs locally.
+
+Network access exists only for the optional account actions listed above. The backend is
+`https://infotrayserver-1.onrender.com`. Google sign-in is handled by Google. Pro checkout opens the
+backend-hosted payment page and the payment provider's checkout in your browser. The website uses
+its own analytics; those tags do not run in the extension.
 
 ## Your control
 
 - Delete any field, profile or attachment at any time from the tray.
 - Export a profile as a password-protected encrypted backup, or delete the extension to remove all
-  of its stored data. Exports are deliberately portable (not device-bound).
+  of its local data. Exports are deliberately portable (not device-bound).
+- Sign out at any time to clear the encrypted account session from the extension.
 - Lock the vault at any time; the key is erased from memory immediately.
 - If the browser profile or the extension's IndexedDB is cleared, the local vault cannot be opened
   with the password alone; restore a portable backup instead.
+- To request deletion of an account or its backend records, contact the publisher listed on the
+  extension's store page. Payment and audit records may be retained where required by law.
 
 ## Contact
 

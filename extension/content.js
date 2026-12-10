@@ -889,6 +889,11 @@
             return;
         }
 
+        if (IS_TOP && (message.type === 'it_account_updated' || message.action === 'it_account_updated')) {
+            if (ui) ui.onAccountUpdated();
+            return;
+        }
+
         if (message.action === 'it_drag_start') {
             agent.onDragStart(message.session);
         } else if (message.action === 'it_frame_drop') {
@@ -928,7 +933,15 @@
         star: '<path d="M12 3.4l2.6 5.4 5.9.8-4.3 4.2 1 5.9L12 17l-5.2 2.7 1-5.9-4.3-4.2 5.9-.8z"/>',
         download: '<path d="M12 3.5v11"/><path d="m7.5 10 4.5 4.5 4.5-4.5"/><path d="M5 20h14"/>',
         upload: '<path d="M12 20V9"/><path d="m7.5 13.5 4.5-4.5 4.5 4.5"/><path d="M5 4h14"/>',
-        check: '<path d="m5 12.5 4.5 4.5L19 7"/>'
+        check: '<path d="m5 12.5 4.5 4.5L19 7"/>',
+        account: '<circle cx="12" cy="8" r="3.6"/><path d="M5 20a7 7 0 0 1 14 0"/>',
+        crown: '<path d="m3.5 8 3.9 2.8L12 5l4.6 5.8L20.5 8l-1.9 8.2a1 1 0 0 1-1 .8H6.4a1 1 0 0 1-1-.8z"/><path d="M4.5 20h15"/>',
+        bug: '<rect x="7.5" y="8" width="9" height="11" rx="4.5"/><path d="M9.5 6.5a2.8 2.8 0 0 1 5 0"/><path d="M4 11h3.5"/><path d="M16.5 11H20"/><path d="M4 16h3.5"/><path d="M16.5 16H20"/><path d="m5.5 6.5 2 2"/><path d="m18.5 6.5-2 2"/>',
+        info: '<circle cx="12" cy="12" r="8.5"/><path d="M12 10.8v5"/><circle cx="12" cy="7.8" r="1" fill="currentColor" stroke="none"/>',
+        settings: '<path d="M4 7h9"/><path d="M17 7h3"/><circle cx="15" cy="7" r="2"/><path d="M4 12h3"/><path d="M11 12h9"/><circle cx="9" cy="12" r="2"/><path d="M4 17h9"/><path d="M17 17h3"/><circle cx="15" cy="17" r="2"/>',
+        logout: '<path d="M10 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4"/><path d="m15 8 4 4-4 4"/><path d="M9 12h10"/>',
+        refresh: '<path d="M20 11a8 8 0 1 0-.6 4"/><path d="M20 4.5V11h-6.5"/>',
+        chevron: '<path d="m9.5 5.5 6.5 6.5-6.5 6.5"/>'
     };
 
     function iconSvg(name, solid) {
@@ -1287,6 +1300,328 @@
             margin-top: 6px;
             border-top: 1px solid var(--line);
         }
+
+        /* ---------- account button + in-tray account sheet ---------- */
+        .account-btn {
+            position: relative;
+            width: 26px;
+            height: 26px;
+            flex: 0 0 auto;
+            display: grid;
+            place-items: center;
+            border-radius: 50%;
+            border: 1px solid rgba(15, 23, 42, 0.14);
+            background: rgba(255, 255, 255, 0.52);
+            color: var(--fg);
+            padding: 0;
+            cursor: pointer;
+            box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.7);
+            transition: background 0.15s ease, box-shadow 0.15s ease;
+        }
+
+        .account-btn:hover { background: rgba(255, 255, 255, 0.74); }
+
+        #it-root[data-theme="dark"] .account-btn {
+            border-color: rgba(255, 255, 255, 0.16);
+            background: rgba(255, 255, 255, 0.12);
+            box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.14);
+        }
+
+        #it-root[data-theme="dark"] .account-btn:hover { background: rgba(255, 255, 255, 0.18); }
+
+        .account-btn.on { box-shadow: 0 0 0 3px rgba(120, 135, 155, 0.24), inset 0 1px 1px rgba(255, 255, 255, 0.6); }
+
+        .account-btn-face {
+            width: 100%;
+            height: 100%;
+            display: grid;
+            place-items: center;
+            border-radius: 50%;
+            overflow: hidden;
+            font: 750 9.5px/1 inherit;
+            letter-spacing: 0.02em;
+        }
+
+        .account-btn-face svg { width: 13px; height: 13px; }
+
+        .account-btn.signed-in .account-btn-face {
+            color: #fff;
+            background: linear-gradient(160deg, #8fa0b5, #5b6b80);
+            text-shadow: 0 1px 1px rgba(0, 0, 0, 0.18);
+        }
+
+        #it-root[data-theme="dark"] .account-btn.signed-in .account-btn-face {
+            color: #10151d;
+            background: linear-gradient(160deg, #c3cfdd, #9dacbe);
+            text-shadow: none;
+        }
+
+        .account-badge {
+            position: absolute;
+            right: -7px;
+            bottom: -4px;
+            padding: 1px 3px;
+            border-radius: 5px;
+            border: 1px solid rgba(15, 23, 42, 0.16);
+            background: rgba(255, 255, 255, 0.92);
+            color: var(--muted);
+            font: 800 7px/1.1 inherit;
+            letter-spacing: 0.04em;
+            pointer-events: none;
+        }
+
+        .account-badge.pro {
+            border-color: rgba(245, 158, 11, 0.5);
+            background: linear-gradient(180deg, #fbbf24, #f59e0b);
+            color: #4a2c00;
+        }
+
+        #it-root[data-theme="dark"] .account-badge {
+            border-color: rgba(255, 255, 255, 0.2);
+            background: rgba(30, 36, 46, 0.92);
+            color: var(--muted);
+        }
+
+        #it-root[data-theme="dark"] .account-badge.pro {
+            border-color: rgba(245, 158, 11, 0.44);
+            background: linear-gradient(180deg, #fbbf24, #f59e0b);
+            color: #4a2c00;
+        }
+
+        .account-sheet {
+            position: absolute;
+            z-index: 80;
+            top: 44px;
+            right: 8px;
+            bottom: 8px;
+            left: 8px;
+            display: flex;
+            flex-direction: column;
+            padding: 9px 9px 7px;
+            border-radius: 20px;
+            border: 1px solid rgba(255, 255, 255, 0.56);
+            background: rgba(255, 255, 255, 0.62);
+            box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.9), 0 14px 34px rgba(8, 14, 26, 0.22);
+            backdrop-filter: blur(20px) saturate(150%);
+            -webkit-backdrop-filter: blur(20px) saturate(150%);
+            color: var(--fg);
+            overflow: hidden;
+            pointer-events: auto;
+        }
+
+        #it-root[data-theme="dark"] .account-sheet {
+            border-color: rgba(255, 255, 255, 0.14);
+            background: rgba(20, 25, 35, 0.82);
+            box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.10), 0 14px 34px rgba(0, 0, 0, 0.4);
+        }
+
+        .account-sheet-head {
+            flex: 0 0 auto;
+            display: flex;
+            align-items: center;
+            gap: 5px;
+            padding: 0 1px 7px;
+        }
+
+        .account-sheet-head b {
+            flex: 1;
+            min-width: 0;
+            text-align: center;
+            font-size: 12.5px;
+            font-weight: 750;
+            letter-spacing: -0.01em;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .account-back svg { transform: rotate(180deg); }
+
+        .account-sheet-body {
+            flex: 1;
+            min-height: 0;
+            display: flex;
+            flex-direction: column;
+            gap: 9px;
+            overflow-y: auto;
+            overflow-x: hidden;
+            padding: 1px 1px 5px;
+            scrollbar-width: thin;
+            scrollbar-color: rgba(15, 23, 42, 0.18) transparent;
+        }
+
+        #it-root[data-theme="dark"] .account-sheet-body { scrollbar-color: rgba(255, 255, 255, 0.18) transparent; }
+        .account-sheet-body::-webkit-scrollbar { width: 6px; }
+        .account-sheet-body::-webkit-scrollbar-thumb { background: rgba(15, 23, 42, 0.16); border-radius: 10px; }
+        #it-root[data-theme="dark"] .account-sheet-body::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.16); }
+
+        .acct-hero {
+            display: flex;
+            align-items: center;
+            gap: 9px;
+            padding: 9px;
+            border-radius: 14px;
+            border: 1px solid rgba(255, 255, 255, 0.46);
+            background: rgba(255, 255, 255, 0.34);
+            box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.55);
+        }
+
+        #it-root[data-theme="dark"] .acct-hero {
+            border-color: rgba(255, 255, 255, 0.12);
+            background: rgba(255, 255, 255, 0.07);
+            box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.08);
+        }
+
+        .acct-avatar {
+            width: 38px;
+            height: 38px;
+            flex: 0 0 auto;
+            display: grid;
+            place-items: center;
+            border-radius: 50%;
+            color: #fff;
+            background: linear-gradient(160deg, #8fa0b5, #5b6b80);
+            box-shadow: 0 6px 16px rgba(91, 107, 128, 0.28), inset 0 1px 1px rgba(255, 255, 255, 0.35);
+            font: 750 13px/1 inherit;
+            letter-spacing: 0.01em;
+        }
+
+        .acct-avatar svg { width: 17px; height: 17px; }
+
+        #it-root[data-theme="dark"] .acct-avatar {
+            color: #10151d;
+            background: linear-gradient(160deg, #c3cfdd, #9dacbe);
+        }
+
+        .acct-id { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+        .acct-name { font: 700 12.5px/1.25 inherit; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .acct-email { font: 11px/1.3 inherit; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+        .acct-plan-badge {
+            flex: 0 0 auto;
+            padding: 3px 6px;
+            border-radius: 999px;
+            border: 1px solid var(--line);
+            background: var(--field);
+            color: var(--muted);
+            font: 800 8px/1 inherit;
+            letter-spacing: 0.05em;
+        }
+
+        .acct-plan-badge.pro {
+            border-color: rgba(245, 158, 11, 0.42);
+            background: rgba(245, 158, 11, 0.16);
+            color: #8a5400;
+        }
+
+        #it-root[data-theme="dark"] .acct-plan-badge.pro { color: #fbbf24; }
+
+        .acct-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; }
+
+        .acct-stat {
+            display: flex;
+            flex-direction: column;
+            gap: 2px;
+            padding: 7px 8px;
+            border-radius: 10px;
+            border: 1px solid var(--line);
+            background: rgba(255, 255, 255, 0.22);
+        }
+
+        #it-root[data-theme="dark"] .acct-stat { background: rgba(255, 255, 255, 0.05); }
+
+        .acct-stat span { font: 800 8px/1.2 inherit; color: var(--faint); text-transform: uppercase; letter-spacing: 0.05em; }
+        .acct-stat b { font: 700 12px/1.2 inherit; }
+        .acct-stat em { font: 600 9.5px/1.25 inherit; font-style: normal; color: var(--faint); }
+
+        .acct-menu { display: flex; flex-direction: column; gap: 1px; }
+
+        .acct-row {
+            width: 100%;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            min-height: 34px;
+            padding: 6px 7px;
+            border: 0;
+            border-radius: 10px;
+            background: transparent;
+            color: var(--fg);
+            font: 600 11.8px/1.3 inherit;
+            text-align: left;
+            cursor: pointer;
+        }
+
+        .acct-row:hover { background: var(--field); }
+
+        .acct-row-ico { width: 17px; display: grid; place-items: center; color: var(--muted); flex: 0 0 auto; }
+        .acct-row-ico svg { width: 13.5px; height: 13.5px; }
+        .acct-row-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+        .acct-row-sub { font: 500 9.8px/1.35 inherit; color: var(--faint); }
+        .acct-row-chev { width: 12px; flex: 0 0 auto; color: var(--faint); display: grid; place-items: center; }
+        .acct-row-chev svg { width: 11px; height: 11px; }
+        .acct-row.danger { color: var(--danger); }
+        .acct-row.danger .acct-row-ico { color: var(--danger); }
+
+        .acct-plans { display: flex; flex-direction: column; gap: 7px; }
+
+        .acct-plan {
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+            padding: 9px;
+            border-radius: 13px;
+            border: 1px solid var(--line);
+            background: rgba(255, 255, 255, 0.26);
+        }
+
+        #it-root[data-theme="dark"] .acct-plan { background: rgba(255, 255, 255, 0.05); }
+
+        .acct-plan.pro {
+            border-color: rgba(245, 158, 11, 0.38);
+            background: rgba(245, 158, 11, 0.10);
+        }
+
+        .acct-plan-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+        .acct-plan-head h4 { margin: 0; font: 750 12.5px/1.2 inherit; }
+        .acct-price { font: 750 13px/1.2 inherit; white-space: nowrap; }
+        .acct-price small { font: 600 9px/1 inherit; color: var(--faint); }
+
+        .acct-features { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; }
+        .acct-features li { display: flex; align-items: baseline; gap: 6px; font: 500 10.6px/1.4 inherit; color: var(--muted); }
+        .acct-features li::before { content: "•"; color: var(--faint); flex: 0 0 auto; }
+
+        .acct-plan .it-primary-btn { padding: 9px 11px; font-size: 11.5px; border-radius: 10px; }
+
+        .acct-checkout {
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+            padding: 8px 9px;
+            border-radius: 11px;
+            border: 1px solid rgba(245, 158, 11, 0.3);
+            background: rgba(245, 158, 11, 0.10);
+        }
+
+        .acct-checkout b { font: 700 11px/1.3 inherit; }
+        .acct-checkout span { font: 500 10px/1.35 inherit; color: var(--muted); overflow-wrap: anywhere; }
+        .acct-checkout .it-primary-btn { padding: 8px 10px; font-size: 11px; border-radius: 9px; margin-top: 2px; }
+
+        .acct-status { font: 650 10.8px/1.45 inherit; }
+        .acct-status.error { color: var(--danger); }
+        .acct-status.success { color: var(--success); }
+
+        .acct-note { margin: 0; font: 500 10.5px/1.5 inherit; color: var(--muted); }
+        .acct-note strong { color: var(--fg); }
+
+        .acct-actions { display: flex; flex-direction: column; gap: 6px; }
+        .acct-actions .it-primary-btn { padding: 10px 12px; font-size: 12px; }
+        .acct-actions .it-linkbtn { text-align: center; align-self: center; }
+
+        .acct-about { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px 4px 2px; text-align: center; }
+        .acct-about .acct-avatar { width: 46px; height: 46px; border-radius: 15px; }
+        .acct-about h4 { margin: 0; font: 750 14px/1.2 inherit; }
+        .acct-about p { margin: 0; }
 
         /* ---------- pills ---------- */
         .t-pills {
@@ -2063,6 +2398,10 @@
                         <button type="button" class="icon-btn" id="it-theme" title="Toggle light / dark" aria-label="Toggle theme"></button>
                         <button type="button" class="icon-btn" id="it-undo" title="Undo" aria-label="Undo" data-ico="undo" disabled></button>
                         <button type="button" class="lock-mini" id="it-lock" title="Lock vault" aria-label="Lock vault" data-ico="lock"></button>
+                        <button type="button" class="account-btn" id="it-account-btn" title="Account" aria-label="Account" aria-expanded="false">
+                            <span class="account-btn-face" id="it-account-face" data-ico="account" aria-hidden="true"></span>
+                            <span class="account-badge" id="it-account-badge" hidden>FREE</span>
+                        </button>
                         <button type="button" class="profile-btn" id="it-profile-btn" title="Profiles" aria-label="Profiles" data-ico="user"></button>
                         <button type="button" class="icon-btn" id="it-minimize" title="Close" aria-label="Close" data-ico="x"></button>
                     </div>
@@ -2107,6 +2446,15 @@
                         <button type="button" class="it-primary-btn" id="it-submit-btn">Save field</button>
                     </div>
                 </div>
+
+                <section id="it-account-sheet" class="account-sheet" tabindex="-1" hidden aria-label="Account">
+                    <div class="account-sheet-head">
+                        <button type="button" class="icon-btn account-back" id="it-account-back" title="Back" aria-label="Back" data-ico="chevron" hidden></button>
+                        <b id="it-account-title">Account</b>
+                        <button type="button" class="icon-btn" id="it-account-close" title="Close account" aria-label="Close account" data-ico="x"></button>
+                    </div>
+                    <div class="account-sheet-body" id="it-account-body"></div>
+                </section>
             </aside>
 
             <div id="it-profile-menu" class="menu" hidden></div>
@@ -2132,6 +2480,7 @@
             <div id="it-toast" class="it-toast" role="status"></div>
             <input type="file" id="it-import-file" class="it-hidden" accept="application/json,.json" />
             <input type="file" id="it-profile-import-file" class="it-hidden" accept="application/json,.json" />
+            <input type="file" id="it-settings-import-file" class="it-hidden" accept="application/json,.json" />
         </div>
     `;
 
@@ -2242,6 +2591,16 @@
         const profileMenu = byId('it-profile-menu');
         const profileImportFile = byId('it-profile-import-file');
 
+        const accountButton = byId('it-account-btn');
+        const accountFace = byId('it-account-face');
+        const accountBadge = byId('it-account-badge');
+        const accountSheet = byId('it-account-sheet');
+        const accountSheetTitle = byId('it-account-title');
+        const accountSheetBody = byId('it-account-body');
+        const accountBackButton = byId('it-account-back');
+        const accountClose = byId('it-account-close');
+        const settingsImportFile = byId('it-settings-import-file');
+
         const undoButton = byId('it-undo');
         const lockButton = byId('it-lock');
         const minimizeButton = byId('it-minimize');
@@ -2266,6 +2625,7 @@
         const modalOk = byId('it-modal-ok');
 
         let toastTimer = null;
+        const dragFillSessions = new Set();
 
         /* -------------------------------------------------------------- */
         /* tray geometry: free move, 8-side resize, persistence           */
@@ -2393,7 +2753,7 @@
             if (isCompactViewport()) return false;
             const target = event.target;
             if (!target || typeof target.closest !== 'function') return false;
-            if (target.closest('.rz, button, a, input, select, textarea, label, [contenteditable="true"], [draggable="true"], .r, .pill, .t-pills, .menu')) return false;
+            if (target.closest('.rz, button, a, input, select, textarea, label, [contenteditable="true"], [draggable="true"], .r, .pill, .t-pills, .menu, .account-sheet')) return false;
             if (event.pointerType && event.pointerType !== 'mouse' && !target.closest('.t-head')) return false;
             return true;
         }
@@ -3411,8 +3771,23 @@
             touchActivity();
         }
 
+        function profileLimit() {
+            if (accountPro()) return Infinity;
+            const raw = accountLimits().profiles;
+            if (raw == null || raw === '') return 2;
+            const limit = Number(raw);
+            if (!Number.isFinite(limit)) return 2;
+            if (limit < 0) return Infinity;
+            return Math.floor(limit);
+        }
+
         async function addProfile() {
             if (!vault) return;
+
+            if (vault.profiles.length >= profileLimit()) {
+                accountOpen('plans', 'Free includes 2 profiles. Upgrade to Pro for unlimited profiles.');
+                return;
+            }
 
             const name = await askPrompt('New profile', 'Give this profile a name (Self, Papa, Client…).', 'New profile');
             if (name == null || !vault) return;
@@ -3442,6 +3817,7 @@
                 return;
             }
             persistActiveProfile();
+            accountRender();
             showToast('Profile "' + clean + '" created.', 'success');
         }
 
@@ -3510,6 +3886,7 @@
                 return;
             }
             persistActiveProfile();
+            accountRender();
             showToast('Profile deleted.', 'info');
         }
 
@@ -3896,11 +4273,15 @@
             }
 
             const meta = iconFor(item);
+            const fileLabel = item.file
+                ? (String(item.file.name || '').trim() || 'File')
+                : '';
+            const hasText = String(item.value || '').trim().length > 0;
             return [{
                 item, index, domainOk,
                 icon: meta.icon, tone: meta.tone, label: item.label,
                 tag: item.file ? 'file' : '',
-                value: item.file ? item.file.name : (item.value || ''),
+                value: item.file ? (hasText ? item.value : fileLabel) : (item.value || ''),
                 kind: item.file ? 'file' : 'text',
                 payload: {
                     value: item.value || '',
@@ -4091,8 +4472,80 @@
             });
         }
 
+        const pairFileStates = new WeakMap();
+
+        function fieldLimit() {
+            if (accountPro()) return Infinity;
+            if (!accountSignedIn()) return 2;
+            const raw = accountLimits().savedFields;
+            if (raw == null || raw === '') return 10;
+            const limit = Number(raw);
+            if (!Number.isFinite(limit)) return 10;
+            if (limit < 0) return Infinity;
+            return Math.floor(limit);
+        }
+
+        function totalFieldCount() {
+            if (!vault) return 0;
+            return vault.profiles.reduce((sum, profile) => sum + profile.items.length, 0);
+        }
+
+        function editorNewPairCount() {
+            const count = pairsContainer.querySelectorAll('.it-pair').length;
+            const profile = activeProfile();
+            const editing = profile && editingIndex >= 0 && editingIndex < profile.items.length;
+            return Math.max(0, count - (editing ? 1 : 0));
+        }
+
+        function blockNewFields() {
+            if (accountSignedIn()) {
+                accountOpen('plans', 'You have reached the Free plan limit of 10 saved fields. Upgrade to Pro for unlimited fields.');
+            } else {
+                accountOpen('login', 'Sign in with Google to add more than 2 fields.');
+            }
+        }
+
+        function attachmentLimit() {
+            const raw = accountLimits().attachments;
+            if (raw == null || raw === '') return 10;
+            const limit = Number(raw);
+            if (!Number.isFinite(limit) || limit < 0) return 10;
+            return Math.floor(limit);
+        }
+
+        function attachmentMaxMb() {
+            const limit = Number(accountLimits().attachmentMb);
+            return Number.isFinite(limit) && limit > 0
+                ? limit
+                : MAX_FILE_BYTES / (1024 * 1024);
+        }
+
+        function totalAttachmentCount() {
+            let count = 0;
+            if (vault) {
+                count += vault.profiles.reduce(
+                    (sum, profile) => sum + profile.items.filter((item) => !!item.file).length,
+                    0
+                );
+            }
+            pairsContainer.querySelectorAll('.it-pair').forEach((pair) => {
+                const state = pairFileStates.get(pair);
+                if (state && state.file && !state.stored) count += 1;
+            });
+            return count;
+        }
+
         function createPair(values) {
             const data = values || {};
+            const storedFile = data.file && typeof data.file === 'object' && data.file.dataUrl
+                ? data.file
+                : null;
+            const fileState = {
+                file: storedFile,
+                stored: !!storedFile,
+                reading: false,
+                token: 0
+            };
 
             const pair = el('div', 'it-pair');
 
@@ -4133,15 +4586,120 @@
             valueGroup.appendChild(value);
             pair.appendChild(valueGroup);
 
+            const fileGroup = el('div', 'it-input-group');
+            fileGroup.appendChild(el('label', '', 'Attachment'));
+            const fileRow = el('div', 'it-file-row');
+
+            const attach = el('button', 'it-file-btn', 'Attach file (Pro)');
+            attach.type = 'button';
+            attach.title = 'Attach a file to this field';
+
+            const fileInput = el('input', 'it-hidden');
+            fileInput.type = 'file';
+
+            const fileName = el('span', 'it-file-name');
+            const fileRemove = el('button', 'it-file-remove', '✕');
+            fileRemove.type = 'button';
+            fileRemove.title = 'Remove attached file';
+            fileRemove.setAttribute('aria-label', 'Remove attached file');
+
+            const refreshFile = () => {
+                fileName.textContent = fileState.reading
+                    ? 'Reading file…'
+                    : (fileState.file ? (fileState.file.name || 'File') : 'No file attached');
+                fileRemove.hidden = !fileState.file && !fileState.reading;
+            };
+
+            attach.addEventListener('click', (event) => {
+                event.preventDefault();
+                if (!accountPro()) {
+                    accountOpen('plans', 'File uploads are a Pro feature.');
+                    return;
+                }
+                fileInput.value = '';
+                fileInput.click();
+            });
+
+            fileRemove.addEventListener('click', (event) => {
+                event.preventDefault();
+                fileState.token += 1;
+                fileState.reading = false;
+                fileState.file = null;
+                fileInput.value = '';
+                refreshFile();
+            });
+
+            fileInput.addEventListener('change', () => {
+                const file = fileInput.files && fileInput.files[0];
+                fileInput.value = '';
+                if (!file) return;
+
+                if (!accountPro()) {
+                    accountOpen('plans', 'File uploads are a Pro feature.');
+                    return;
+                }
+
+                const maxMb = attachmentMaxMb();
+                if (file.size > maxMb * 1024 * 1024) {
+                    showToast('Attach a file up to ' + maxMb + ' MB.', 'error');
+                    return;
+                }
+
+                const replacing = !!fileState.file || fileState.stored;
+                if (!replacing && totalAttachmentCount() >= attachmentLimit()) {
+                    showToast('You can attach up to ' + attachmentLimit() + ' files.', 'error');
+                    return;
+                }
+
+                const reader = new FileReader();
+                const token = fileState.token + 1;
+                fileState.token = token;
+                fileState.reading = true;
+                refreshFile();
+
+                reader.onload = () => {
+                    if (token !== fileState.token) return;
+                    fileState.reading = false;
+                    const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+                    if (!/^data:[\w.+-]+\/[\w.+-]+;base64,/i.test(dataUrl)) {
+                        showToast('That file could not be attached.', 'error');
+                        refreshFile();
+                        return;
+                    }
+                    fileState.file = {
+                        name: String(file.name || 'file').slice(0, 200),
+                        type: String(file.type || ''),
+                        dataUrl
+                    };
+                    refreshFile();
+                };
+                reader.onerror = () => {
+                    if (token !== fileState.token) return;
+                    fileState.reading = false;
+                    refreshFile();
+                    showToast('That file could not be read.', 'error');
+                };
+                reader.readAsDataURL(file);
+            });
+
+            fileRow.appendChild(attach);
+            fileRow.appendChild(fileName);
+            fileRow.appendChild(fileRemove);
+            fileRow.appendChild(fileInput);
+            fileGroup.appendChild(fileRow);
+            pair.appendChild(fileGroup);
+
             pairsContainer.appendChild(pair);
+            pairFileStates.set(pair, fileState);
+            refreshFile();
             updatePairRemoveButtons();
 
             return { pair, label, value };
         }
 
-        function resetPairs() {
+        function resetPairs(values) {
             pairsContainer.replaceChildren();
-            return createPair();
+            return createPair(values);
         }
 
         function openEditor(index) {
@@ -4150,18 +4708,23 @@
             const profile = activeProfile();
             if (!profile) return;
 
-            editingIndex = typeof index === 'number' ? index : -1;
+            const wantsNew = typeof index !== 'number'
+                || index < 0
+                || index >= profile.items.length;
+            if (wantsNew && totalFieldCount() >= fieldLimit()) {
+                blockNewFields();
+                return;
+            }
+
+            editingIndex = wantsNew ? -1 : index;
             const item = editingIndex >= 0 ? profile.items[editingIndex] : null;
 
             showEditorError('');
-            const first = resetPairs();
-
-            if (item) {
-                first.label.value = item.label || '';
-                first.value.value = item.type === 'creds'
-                    ? (item.pass || '')
-                    : (item.value || '');
-            }
+            const first = resetPairs(item ? {
+                label: item.label || '',
+                value: item.type === 'creds' ? (item.pass || '') : (item.value || ''),
+                file: item.file || null
+            } : null);
 
             setView('editor');
             first.label.focus();
@@ -4181,13 +4744,52 @@
                 value: pair.querySelector('.pair-value')
             }));
 
-            const read = (pair) => ({
-                label: pair.label.value.trim(),
-                value: pair.value.value
+            const readingFile = pairs.some((pair) => {
+                const state = pairFileStates.get(pair.el);
+                return !!(state && state.reading);
             });
+            if (readingFile) {
+                showEditorError('Wait for the attached file to finish loading.');
+                return;
+            }
+
+            const read = (pair) => {
+                const state = pairFileStates.get(pair.el);
+                return {
+                    label: pair.label.value.trim(),
+                    value: pair.value.value,
+                    file: state && state.file ? state.file : null
+                };
+            };
 
             const editing = editingIndex >= 0 && editingIndex < profile.items.length;
-            const primary = pairs.length ? read(pairs[0]) : { label: '', value: '' };
+            const primary = pairs.length ? read(pairs[0]) : { label: '', value: '', file: null };
+
+            const fresh = pairs.slice(editing ? 1 : 0)
+                .map(read)
+                .filter((pair) => pair.label || pair.value || pair.file);
+
+            if (fresh.length && totalFieldCount() + fresh.length > fieldLimit()) {
+                blockNewFields();
+                return;
+            }
+
+            const previousItem = editing ? profile.items[editingIndex] : null;
+            const addsOrReplacesFile = fresh.some((pair) => !!pair.file)
+                || (!!previousItem && !!primary.file && (!previousItem.file
+                    || primary.file.dataUrl !== previousItem.file.dataUrl));
+            const addsNewFile = fresh.some((pair) => !!pair.file)
+                || (!!previousItem && !!primary.file && !previousItem.file);
+
+            if (addsOrReplacesFile && !accountPro()) {
+                accountOpen('plans', 'File uploads are a Pro feature.');
+                return;
+            }
+
+            if (addsNewFile && totalAttachmentCount() > attachmentLimit()) {
+                showToast('You can attach up to ' + attachmentLimit() + ' files.', 'error');
+                return;
+            }
 
             if (editing && !primary.label) {
                 showEditorError('Label is required.');
@@ -4195,19 +4797,15 @@
                 return;
             }
 
-            const fresh = pairs.slice(editing ? 1 : 0)
-                .map(read)
-                .filter((pair) => pair.label || pair.value);
-
             for (let i = 0; i < fresh.length; i += 1) {
                 if (!fresh[i].label) {
-                    showEditorError('Every field needs a label and a value.');
+                    showEditorError('Every field needs a label, and a value or a file.');
                     const node = pairs[(editing ? i + 1 : i)].label;
                     if (node) node.focus();
                     return;
                 }
-                if (!fresh[i].value.trim()) {
-                    showEditorError('Every field needs a label and a value.');
+                if (!fresh[i].value.trim() && !fresh[i].file) {
+                    showEditorError('Every field needs a label, and a value or a file.');
                     const node = pairs[(editing ? i + 1 : i)].value;
                     if (node) node.focus();
                     return;
@@ -4226,7 +4824,7 @@
                     if (pairs[0]) pairs[0].label.focus();
                     return;
                 }
-                if (!fresh[0].value.trim()) {
+                if (!fresh[0].value.trim() && !fresh[0].file) {
                     showEditorError('Value is required.');
                     if (pairs[0]) pairs[0].value.focus();
                     return;
@@ -4248,6 +4846,8 @@
                 });
                 if (previous.type === 'creds') base.pass = primary.value;
                 else base.value = primary.value;
+                if (primary.file) base.file = primary.file;
+                else delete base.file;
 
                 const stored = sanitizeItem(base);
                 if (!stored) {
@@ -4269,7 +4869,8 @@
                         label: pair.label,
                         value: pair.value,
                         cat: previous.cat || fallbackCat,
-                        pinned: false
+                        pinned: false,
+                        file: pair.file || undefined
                     });
                     if (!extra) return;
                     extra.useCount = 0;
@@ -4282,7 +4883,8 @@
                         label: pair.label,
                         value: pair.value,
                         cat: fallbackCat,
-                        pinned: false
+                        pinned: false,
+                        file: pair.file || undefined
                     });
                     if (!item) return;
                     item.useCount = 0;
@@ -4309,6 +4911,7 @@
             editingIndex = -1;
             setView('vault');
             renderVault();
+            accountRender();
             showToast(savedCount === 1 ? 'Field saved.' : savedCount + ' fields saved.', 'success');
         }
 
@@ -4339,6 +4942,7 @@
             }
 
             showToast('Field deleted. Use Undo to restore it.', 'info');
+            accountRender();
         }
 
         /* -------------------------------------------------------------- */
@@ -4421,10 +5025,49 @@
             }
         }
 
+        function dragLimit() {
+            if (accountPro()) return Infinity;
+            const raw = accountLimits().dragDrops;
+            if (raw == null || raw === '') return 50;
+            const limit = Number(raw);
+            if (!Number.isFinite(limit)) return 50;
+            if (limit < 0) return Infinity;
+            return Math.floor(limit);
+        }
+
+        function trackDragSession(session) {
+            if (!session) return;
+            dragFillSessions.add(session);
+            setTimeout(() => dragFillSessions.delete(session), 20000);
+        }
+
+        function recordDragFill() {
+            usageState.drags = Math.max(0, Math.floor(Number(usageState.drags) || 0)) + 1;
+            accountRender();
+            send({ action: 'usage_increment', counter: 'drags' }).then((result) => {
+                const usage = result && result.ok ? result.usage : null;
+                if (usage) {
+                    const drags = Number(usage.drags);
+                    if (Number.isFinite(drags)) {
+                        usageState.drags = Math.max(0, Math.floor(drags));
+                    }
+                }
+                accountRender();
+            }).catch(() => {
+                /* keep the optimistic count until the next usage sync */
+            });
+        }
+
         function beginDrag(event, payload, item, domainOk) {
             if (!vault) return;
             if (!domainOk) {
                 showToast('Locked to ' + (item.domains || []).join(', ') + '. Open that site to drag it.', 'error');
+                return;
+            }
+            if (usageState.drags >= dragLimit()) {
+                event.preventDefault();
+                showToast('You have used all 50 Free drag-and-drop fills.', 'error');
+                accountOpen('plans', 'You have used all 50 Free drag-and-drop fills. Upgrade to Pro for unlimited drag-to-fill.');
                 return;
             }
             if (pendingDrag) return;
@@ -4447,6 +5090,7 @@
 
                 if (!pendingDrag.active && Math.hypot(dx, dy) >= DRAG_THRESHOLD) {
                     pendingDrag.active = true;
+                    trackDragSession(pendingDrag.session);
 
                     ghostIcon.dataset.tone = payload.tone || 'slate';
                     ghostIcon.innerHTML = iconSvg(payload.icon || 'tag');
@@ -4552,7 +5196,11 @@
             if (!message || message.session === fillResultSession) return;
             fillResultSession = message.session;
 
+            const dragSession = !!message.session && dragFillSessions.has(message.session);
+            if (message.session) dragFillSessions.delete(message.session);
+
             if (message.ok) bumpUsage(message.label);
+            if (message.ok && dragSession) recordDragFill();
 
             const label = message.label ? '"' + message.label + '"' : 'field';
 
@@ -4673,6 +5321,1232 @@
             }
         }
 
+        const ACCOUNT_VIEWS = ['home', 'login', 'referral', 'plans', 'bug', 'about'];
+        const ACCOUNT_VIEW_TITLES = {
+            home: 'Account',
+            login: 'Sign in',
+            referral: 'Referral code',
+            plans: 'Plans',
+            bug: 'Report a bug',
+            about: 'About Infotray'
+        };
+        const ACCOUNT_FREE_LIMITS = {
+            profiles: 2,
+            savedFields: 10,
+            dragDrops: 50,
+            fileUpload: false,
+            attachments: 0,
+            attachmentMb: 0
+        };
+        const ACCOUNT_PRO_LIMITS = {
+            profiles: -1,
+            savedFields: -1,
+            dragDrops: -1,
+            fileUpload: true,
+            attachments: -1,
+            attachmentMb: 2.5
+        };
+        const ACCOUNT_PAYMENT_POLL_MS = 4000;
+
+        let accountState = { loading: true, signedIn: false, user: null, plan: null };
+        let usageState = { drags: 0 };
+        let accountSheetOpen = false;
+        let accountView = 'home';
+        let accountReason = '';
+        let accountBusy = false;
+        let accountStatusMessage = '';
+        let accountStatusKind = '';
+        let accountCheckout = null;
+        let accountPaymentTimer = null;
+        let accountPaymentChecking = false;
+        let accountReferral = '';
+        let accountReferralInput = '';
+        let accountBugDraft = '';
+
+        function accountSignedIn() {
+            return accountState.signedIn === true;
+        }
+
+        function accountPro() {
+            const plan = accountState.plan;
+            if (!plan) return false;
+            if (typeof plan === 'string') return /pro|lifetime/i.test(plan);
+            if (plan.pro === true || plan.lifetime === true) return true;
+            if (plan.limits && plan.limits.fileUpload === true) return true;
+            const label = String(plan.id || plan.tier || plan.slug || plan.name || plan.code || plan.plan || '').toLowerCase();
+            return label.indexOf('pro') !== -1 || label.indexOf('lifetime') !== -1;
+        }
+
+        function accountLimits() {
+            const plan = accountState.plan;
+            if (plan && typeof plan === 'object' && plan.limits && typeof plan.limits === 'object') {
+                return plan.limits;
+            }
+            return accountPro() ? ACCOUNT_PRO_LIMITS : ACCOUNT_FREE_LIMITS;
+        }
+
+        function accountUsage() {
+            const usage = {
+                drags: Math.max(0, Math.floor(Number(usageState.drags) || 0)),
+                profiles: null,
+                fields: null,
+                files: null
+            };
+            if (vault) {
+                usage.profiles = vault.profiles.length;
+                usage.fields = vault.profiles.reduce((sum, profile) => sum + profile.items.length, 0);
+                usage.files = vault.profiles.reduce(
+                    (sum, profile) => sum + profile.items.filter((item) => !!item.file).length,
+                    0
+                );
+            }
+            return usage;
+        }
+
+        function accountVersion() {
+            try {
+                const manifest = chrome.runtime.getManifest();
+                return manifest && manifest.version ? String(manifest.version) : '';
+            } catch (_) {
+                return '';
+            }
+        }
+
+        function accountSanitizeUser(raw) {
+            if (!raw || typeof raw !== 'object') return null;
+            const user = {};
+            ['id', 'name', 'displayName', 'fullName', 'email'].forEach((key) => {
+                if (typeof raw[key] === 'string' && raw[key].trim()) {
+                    user[key] = raw[key].trim().slice(0, 200);
+                }
+            });
+            return Object.keys(user).length ? user : null;
+        }
+
+        function accountUserName() {
+            const user = accountState.user;
+            if (!user) return '';
+            const name = typeof user.name === 'string' && user.name.trim()
+                ? user.name
+                : (typeof user.displayName === 'string' && user.displayName.trim()
+                    ? user.displayName
+                    : (typeof user.fullName === 'string' ? user.fullName : ''));
+            return name.trim();
+        }
+
+        function accountUserEmail() {
+            const user = accountState.user;
+            return user && typeof user.email === 'string' ? user.email.trim() : '';
+        }
+
+        function accountInitials() {
+            const source = accountUserName() || accountUserEmail();
+            if (!source) return '';
+            const parts = source.split(/\s+/).filter(Boolean);
+            if (parts.length > 1 && parts[0] && parts[1]) {
+                return (parts[0].charAt(0) + parts[1].charAt(0)).toUpperCase();
+            }
+            const compact = (parts[0] || '').replace(/[^A-Za-z0-9]/g, '');
+            return compact.slice(0, 2).toUpperCase();
+        }
+
+        function accountPlanLabel() {
+            const plan = accountState.plan;
+            if (plan && typeof plan === 'object') {
+                if (typeof plan.name === 'string' && plan.name.trim()) return plan.name.trim();
+                if (typeof plan.label === 'string' && plan.label.trim()) return plan.label.trim();
+            }
+            return accountPro() ? 'Pro lifetime' : 'Free plan';
+        }
+
+        function accountLimitLabel(value) {
+            if (value == null || value === '') return 'unlimited';
+            const number = Number(value);
+            if (!Number.isFinite(number) || number < 0) return 'unlimited';
+            return String(number);
+        }
+
+        function accountLimitSuffix(value) {
+            const label = accountLimitLabel(value);
+            return label === 'unlimited' ? 'unlimited' : 'of ' + label;
+        }
+
+        function accountSetPlan(plan) {
+            accountState.plan = plan || null;
+            accountRender();
+        }
+
+        function accountApplyStatus(result) {
+            if (!result || result.ok === false) return false;
+            accountState.loading = false;
+            accountState.user = accountSanitizeUser(result.user);
+            accountState.signedIn = result.signedIn === true || !!accountState.user;
+            accountState.plan = result.plan || null;
+            if (accountPro() && accountCheckout) {
+                accountCheckout = null;
+                stopAccountPaymentPolling();
+            }
+            accountRender();
+            return true;
+        }
+
+        function accountResetState() {
+            accountState.loading = false;
+            accountState.signedIn = false;
+            accountState.user = null;
+            accountState.plan = null;
+            accountCheckout = null;
+            stopAccountPaymentPolling();
+            accountRender();
+        }
+
+        async function accountRefreshStatus() {
+            try {
+                const result = await send({ action: 'account_status' });
+                if (!result || result.ok === false || result.error) {
+                    accountState.loading = false;
+                    if (result && result.signedOut) {
+                        accountState.signedIn = false;
+                        accountState.user = null;
+                        accountState.plan = null;
+                        accountCheckout = null;
+                        stopAccountPaymentPolling();
+                    }
+                    accountRender();
+                    return;
+                }
+                accountApplyStatus(result);
+            } catch (_) {
+                accountState.loading = false;
+                accountRender();
+            }
+        }
+
+        async function accountRefreshUsage() {
+            try {
+                const result = await send({ action: 'usage_get' });
+                if (result && result.ok && result.usage) {
+                    const drags = Number(result.usage.drags);
+                    usageState.drags = Number.isFinite(drags) ? Math.max(0, Math.floor(drags)) : 0;
+                    accountRender();
+                }
+            } catch (_) {
+                /* usage is non-critical */
+            }
+        }
+
+        function accountSetMessage(message, kind) {
+            accountStatusMessage = message == null ? '' : String(message);
+            accountStatusKind = kind || '';
+            if (accountSheetOpen) accountRenderSheet();
+        }
+
+        function accountErrorText(result, fallback) {
+            if (result && typeof result.message === 'string' && result.message.trim()) return result.message.trim();
+            return fallback;
+        }
+
+        function accountRender() {
+            if (!accountButton || !accountFace) return;
+
+            const initials = accountSignedIn() ? accountInitials() : '';
+            accountFace.classList.toggle('has-initials', !!initials);
+            accountButton.classList.toggle('signed-in', accountSignedIn());
+            if (initials) accountFace.textContent = initials;
+            else accountFace.innerHTML = iconSvg('account');
+
+            if (accountState.loading) {
+                accountBadge.hidden = true;
+            } else {
+                const pro = accountPro();
+                accountBadge.hidden = false;
+                accountBadge.textContent = pro ? 'PRO' : 'FREE';
+                accountBadge.classList.toggle('pro', pro);
+            }
+
+            accountButton.classList.toggle('on', accountSheetOpen);
+            accountButton.setAttribute('aria-expanded', accountSheetOpen ? 'true' : 'false');
+
+            if (accountSheetOpen) accountRenderSheet();
+        }
+
+        function accountStatusNode() {
+            if (!accountStatusMessage) return null;
+            const node = el('div', 'acct-status' + (accountStatusKind ? ' ' + accountStatusKind : ''), accountStatusMessage);
+            node.setAttribute('role', 'status');
+            return node;
+        }
+
+        function accountReasonNode() {
+            if (!accountReason) return null;
+            return el('p', 'acct-note', accountReason);
+        }
+
+        function accountButtonRow(icon, label, sub, handler, options) {
+            const row = el('button', 'acct-row' + (options && options.danger ? ' danger' : ''));
+            row.type = 'button';
+            const ico = el('span', 'acct-row-ico');
+            ico.innerHTML = iconSvg(icon);
+            row.appendChild(ico);
+            const text = el('span', 'acct-row-txt');
+            text.appendChild(el('span', 'acct-row-label', label));
+            if (sub) text.appendChild(el('span', 'acct-row-sub', sub));
+            row.appendChild(text);
+            if (options && options.chev) {
+                const chevron = el('span', 'acct-row-chev');
+                chevron.innerHTML = iconSvg('chevron');
+                row.appendChild(chevron);
+            }
+            row.addEventListener('click', (event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                handler();
+            });
+            return row;
+        }
+
+        function accountGoogleButton() {
+            const button = el('button', 'it-primary-btn', accountBusy ? 'Signing in…' : 'Sign in with Google');
+            button.type = 'button';
+            button.disabled = accountBusy;
+            button.addEventListener('click', (event) => {
+                event.preventDefault();
+                startGoogleLogin(accountReferral || '');
+            });
+            return button;
+        }
+
+        function accountBuildSignedOut() {
+            const nodes = [];
+
+            const hero = el('div', 'acct-hero');
+            const avatar = el('div', 'acct-avatar');
+            avatar.innerHTML = iconSvg('account');
+            hero.appendChild(avatar);
+            const ident = el('div', 'acct-id');
+            ident.appendChild(el('div', 'acct-name', 'Sign in to Infotray'));
+            ident.appendChild(el('div', 'acct-email', 'Plan, usage and support in one place.'));
+            hero.appendChild(ident);
+            nodes.push(hero);
+
+            const status = accountStatusNode();
+            if (status) nodes.push(status);
+
+            nodes.push(el(
+                'p',
+                'acct-note',
+                accountState.loading
+                    ? 'Checking your account…'
+                    : 'Your vault stays encrypted on this device. Signing in only manages your plan and usage — it never uploads field names, values or files.'
+            ));
+
+            const actions = el('div', 'acct-actions');
+            actions.appendChild(accountGoogleButton());
+
+            const referral = el('button', 'it-primary-btn it-secondary', 'Have a referral code?');
+            referral.type = 'button';
+            referral.disabled = accountBusy;
+            referral.addEventListener('click', (event) => {
+                event.preventDefault();
+                accountOpen('referral');
+            });
+            actions.appendChild(referral);
+
+            const close = el('button', 'it-linkbtn', 'Close');
+            close.type = 'button';
+            close.addEventListener('click', (event) => {
+                event.preventDefault();
+                closeAccountSheet();
+            });
+            actions.appendChild(close);
+            nodes.push(actions);
+
+            return nodes;
+        }
+
+        function accountBuildLogin() {
+            const nodes = [];
+
+            nodes.push(el('p', 'acct-note', 'Sign in with Google to manage your Infotray plan. Your vault and fields stay encrypted on this device.'));
+            if (accountReferral) {
+                nodes.push(el('p', 'acct-note', 'Referral code ' + accountReferral + ' will be applied when you continue.'));
+            }
+
+            const status = accountStatusNode();
+            if (status) nodes.push(status);
+
+            const actions = el('div', 'acct-actions');
+            actions.appendChild(accountGoogleButton());
+
+            const referral = el('button', 'it-primary-btn it-secondary', 'Have a referral code?');
+            referral.type = 'button';
+            referral.disabled = accountBusy;
+            referral.addEventListener('click', (event) => {
+                event.preventDefault();
+                accountOpen('referral');
+            });
+            actions.appendChild(referral);
+
+            const back = el('button', 'it-linkbtn', 'Back to account');
+            back.type = 'button';
+            back.addEventListener('click', (event) => {
+                event.preventDefault();
+                accountBack();
+            });
+            actions.appendChild(back);
+            nodes.push(actions);
+
+            return nodes;
+        }
+
+        function accountBuildReferral() {
+            const nodes = [];
+
+            nodes.push(el('p', 'acct-note', 'Enter a referral code. It is applied when you sign in with Google.'));
+
+            const group = el('div', 'it-input-group');
+            const label = el('label', '', 'Referral code');
+            label.setAttribute('for', 'it-account-referral-code');
+            group.appendChild(label);
+            const input = el('input', 'it-input');
+            input.id = 'it-account-referral-code';
+            input.type = 'text';
+            input.autocomplete = 'off';
+            input.spellcheck = false;
+            input.placeholder = 'e.g. INFOTRAY-XXXX';
+            input.value = accountReferralInput || accountReferral;
+            input.addEventListener('input', () => {
+                accountReferralInput = input.value;
+            });
+            group.appendChild(input);
+            nodes.push(group);
+
+            const status = accountStatusNode();
+            if (status) nodes.push(status);
+
+            const actions = el('div', 'acct-actions');
+            const validate = el('button', 'it-primary-btn', accountBusy ? 'Checking…' : 'Validate code');
+            validate.type = 'button';
+            validate.disabled = accountBusy;
+            const submit = () => {
+                if (accountBusy) return;
+                const code = input.value.trim();
+                if (!code) {
+                    accountSetMessage('Enter a referral code first.', 'error');
+                    input.focus();
+                    return;
+                }
+                validateReferral(code);
+            };
+            validate.addEventListener('click', (event) => {
+                event.preventDefault();
+                submit();
+            });
+            input.addEventListener('keydown', (event) => {
+                if (event.key === 'Enter') {
+                    event.preventDefault();
+                    submit();
+                }
+            });
+            actions.appendChild(validate);
+
+            const back = el('button', 'it-linkbtn', 'Back to account');
+            back.type = 'button';
+            back.addEventListener('click', (event) => {
+                event.preventDefault();
+                accountBack();
+            });
+            actions.appendChild(back);
+            nodes.push(actions);
+
+            return nodes;
+        }
+
+        function accountStat(label, value, sub) {
+            const box = el('div', 'acct-stat');
+            box.appendChild(el('span', '', label));
+            box.appendChild(el('b', '', value));
+            if (sub) box.appendChild(el('em', '', sub));
+            return box;
+        }
+
+        function accountStatsNode() {
+            const limits = accountLimits();
+            const usage = accountUsage();
+            const grid = el('div', 'acct-stats');
+            const unlocked = !!vault;
+
+            grid.appendChild(accountStat(
+                'Fields',
+                unlocked ? String(usage.fields) : '—',
+                unlocked ? accountLimitSuffix(limits.savedFields) : 'Unlock vault'
+            ));
+            grid.appendChild(accountStat(
+                'Profiles',
+                unlocked ? String(usage.profiles) : '—',
+                unlocked ? accountLimitSuffix(limits.profiles) : 'Unlock vault'
+            ));
+            grid.appendChild(accountStat(
+                'Drags',
+                String(usage.drags),
+                accountLimitSuffix(limits.dragDrops)
+            ));
+            grid.appendChild(accountStat(
+                'File uploads',
+                accountPro() ? (unlocked ? String(usage.files) : '—') : '—',
+                accountPro() ? '2.5 MB each' : 'Pro only'
+            ));
+
+            return grid;
+        }
+
+        function accountBuildHome() {
+            const nodes = [];
+
+            const hero = el('div', 'acct-hero');
+            hero.appendChild(el('div', 'acct-avatar', accountInitials()));
+            const ident = el('div', 'acct-id');
+            ident.appendChild(el('div', 'acct-name', accountUserName() || 'Signed in'));
+            const email = accountUserEmail();
+            if (email) ident.appendChild(el('div', 'acct-email', email));
+            hero.appendChild(ident);
+            hero.appendChild(el('span', 'acct-plan-badge' + (accountPro() ? ' pro' : ''), accountPro() ? 'PRO' : 'FREE'));
+            nodes.push(hero);
+
+            nodes.push(el('p', 'acct-note', accountPlanLabel() + (accountPro() ? ' · Lifetime access' : ' · Free tier')));
+
+            const status = accountStatusNode();
+            if (status) nodes.push(status);
+
+            nodes.push(accountStatsNode());
+
+            const menu = el('div', 'acct-menu');
+            menu.appendChild(accountButtonRow(
+                'crown',
+                accountPro() ? 'Pro lifetime active' : 'Upgrade plan',
+                accountPro() ? 'You have lifetime Pro.' : 'Unlock unlimited fields, profiles and drags.',
+                () => {
+                    if (accountPro()) accountSetMessage('Pro lifetime active.', 'success');
+                    else accountOpen('plans');
+                },
+                { chev: true }
+            ));
+            menu.appendChild(accountButtonRow(
+                'upload',
+                'Import settings',
+                'Restore theme, categories and active profile.',
+                () => {
+                    settingsImportFile.value = '';
+                    settingsImportFile.click();
+                },
+                { chev: true }
+            ));
+            menu.appendChild(accountButtonRow(
+                'download',
+                'Export settings',
+                'Download a JSON copy of your app settings.',
+                () => exportSettings(),
+                { chev: true }
+            ));
+            menu.appendChild(accountButtonRow(
+                'tag',
+                'Redeem a code',
+                'Apply a referral or upgrade code.',
+                () => redeemAccountCode(),
+                { chev: true }
+            ));
+            menu.appendChild(accountButtonRow(
+                'refresh',
+                'Refresh plan',
+                'Re-check your plan with the server.',
+                () => refreshAccountPlan(),
+                { chev: true }
+            ));
+            menu.appendChild(accountButtonRow(
+                'bug',
+                'Report a bug',
+                'Send diagnostics to the Infotray team.',
+                () => accountOpen('bug'),
+                { chev: true }
+            ));
+            menu.appendChild(accountButtonRow(
+                'logout',
+                'Sign out',
+                'You can keep using this browser after signing out.',
+                () => signOutAccount(),
+                { danger: true }
+            ));
+            menu.appendChild(accountButtonRow(
+                'info',
+                'About Infotray',
+                'Version and local data notes.',
+                () => accountOpen('about'),
+                { chev: true }
+            ));
+            nodes.push(menu);
+
+            return nodes;
+        }
+
+        function accountPlanCard(title, price, oneTime, features, pro) {
+            const card = el('div', 'acct-plan' + (pro ? ' pro' : ''));
+            const head = el('div', 'acct-plan-head');
+            head.appendChild(el('h4', '', title));
+            const priceNode = el('span', 'acct-price');
+            priceNode.appendChild(document.createTextNode(price));
+            if (oneTime) priceNode.appendChild(el('small', '', ' one-time'));
+            head.appendChild(priceNode);
+            card.appendChild(head);
+
+            const list = el('ul', 'acct-features');
+            features.forEach((feature) => list.appendChild(el('li', '', feature)));
+            card.appendChild(list);
+            return card;
+        }
+
+        function accountPlanAction() {
+            if (accountPro()) {
+                const active = el('button', 'it-primary-btn it-secondary', 'Pro lifetime active');
+                active.type = 'button';
+                active.disabled = true;
+                return active;
+            }
+            const buy = el('button', 'it-primary-btn', accountSignedIn() ? 'Buy Pro · ₹499' : 'Sign in to go Pro');
+            buy.type = 'button';
+            buy.disabled = accountBusy;
+            buy.addEventListener('click', (event) => {
+                event.preventDefault();
+                if (!accountSignedIn()) {
+                    accountOpen('login');
+                    return;
+                }
+                startCheckout();
+            });
+            return buy;
+        }
+
+        function accountBuildPlans() {
+            const nodes = [];
+
+            const status = accountStatusNode();
+            if (status) nodes.push(status);
+
+            const plans = el('div', 'acct-plans');
+            plans.appendChild(accountPlanCard('Free', '₹0', false, [
+                '2 profiles',
+                '10 saved fields',
+                '50 drags',
+                'No file uploads'
+            ], false));
+
+            const proCard = accountPlanCard('Pro', '₹499', true, [
+                'Unlimited profiles',
+                'Unlimited saved fields',
+                'Unlimited drags',
+                'File uploads up to 2.5 MB each',
+                'Lifetime access'
+            ], true);
+            proCard.appendChild(accountPlanAction());
+            plans.appendChild(proCard);
+            nodes.push(plans);
+
+            if (accountCheckout) {
+                const box = el('div', 'acct-checkout');
+                box.appendChild(el('b', '', 'Payment opened in browser'));
+                box.appendChild(el('span', '', 'Complete the payment, then check below. Order ' + String(accountCheckout.orderId || '')));
+                const check = el('button', 'it-primary-btn it-secondary', 'Check payment');
+                check.type = 'button';
+                check.disabled = accountBusy || accountPaymentChecking;
+                check.addEventListener('click', (event) => {
+                    event.preventDefault();
+                    checkAccountPayment(false);
+                });
+                box.appendChild(check);
+                nodes.push(box);
+            }
+
+            const back = el('button', 'it-linkbtn', 'Back to account');
+            back.type = 'button';
+            back.addEventListener('click', (event) => {
+                event.preventDefault();
+                accountBack();
+            });
+            nodes.push(back);
+
+            return nodes;
+        }
+
+        function accountBuildBug() {
+            const nodes = [];
+
+            nodes.push(el('p', 'acct-note', 'Describe what went wrong. The report includes the Infotray version and a short browser identifier — never your vault fields.'));
+
+            const group = el('div', 'it-input-group');
+            const label = el('label', '', 'What happened?');
+            label.setAttribute('for', 'it-account-bug-text');
+            group.appendChild(label);
+            const area = el('textarea', 'it-input');
+            area.id = 'it-account-bug-text';
+            area.rows = 4;
+            area.maxLength = 2000;
+            area.placeholder = 'Tell us what went wrong…';
+            area.value = accountBugDraft;
+            area.addEventListener('input', () => {
+                accountBugDraft = area.value;
+            });
+            group.appendChild(area);
+            nodes.push(group);
+
+            const status = accountStatusNode();
+            if (status) nodes.push(status);
+
+            const actions = el('div', 'acct-actions');
+            const sendButton = el('button', 'it-primary-btn', accountBusy ? 'Sending…' : 'Send report');
+            sendButton.type = 'button';
+            sendButton.disabled = accountBusy;
+            sendButton.addEventListener('click', (event) => {
+                event.preventDefault();
+                submitBugReport(area.value);
+            });
+            actions.appendChild(sendButton);
+
+            const back = el('button', 'it-linkbtn', 'Back to account');
+            back.type = 'button';
+            back.addEventListener('click', (event) => {
+                event.preventDefault();
+                accountBack();
+            });
+            actions.appendChild(back);
+            nodes.push(actions);
+
+            return nodes;
+        }
+
+        function accountBuildAbout() {
+            const nodes = [];
+
+            const wrap = el('div', 'acct-about');
+            const avatar = el('div', 'acct-avatar');
+            avatar.innerHTML = iconSvg('info');
+            wrap.appendChild(avatar);
+            wrap.appendChild(el('h4', '', 'Infotray'));
+            wrap.appendChild(el('p', 'acct-note', 'Version ' + (accountVersion() || 'unknown')));
+            nodes.push(wrap);
+
+            nodes.push(el(
+                'p',
+                'acct-note',
+                'Your vault is encrypted with AES-GCM and stored only in this browser. Account data is limited to plan and profile metadata, usage counters and bug reports. Infotray never receives your field names, values or files.'
+            ));
+
+            const actions = el('div', 'acct-actions');
+            const back = el('button', 'it-linkbtn', 'Back to account');
+            back.type = 'button';
+            back.addEventListener('click', (event) => {
+                event.preventDefault();
+                accountBack();
+            });
+            actions.appendChild(back);
+            nodes.push(actions);
+
+            return nodes;
+        }
+
+        function accountRenderSheet() {
+            if (!accountSheetBody) return;
+            const scrollTop = accountSheetBody.scrollTop;
+
+            accountSheetTitle.textContent = ACCOUNT_VIEW_TITLES[accountView] || 'Account';
+            accountBackButton.hidden = accountView === 'home';
+
+            const nodes = [];
+            const reason = accountReasonNode();
+            if (reason && (accountView === 'home' || accountView === 'plans')) nodes.push(reason);
+
+            if (accountView === 'home' && accountSignedIn()) nodes.push(...accountBuildHome());
+            else if (accountView === 'home') nodes.push(...accountBuildSignedOut());
+            else if (accountView === 'login') nodes.push(...accountBuildLogin());
+            else if (accountView === 'referral') nodes.push(...accountBuildReferral());
+            else if (accountView === 'plans') nodes.push(...accountBuildPlans());
+            else if (accountView === 'bug') nodes.push(...accountBuildBug());
+            else if (accountView === 'about') nodes.push(...accountBuildAbout());
+
+            accountSheetBody.replaceChildren();
+            nodes.forEach((node) => accountSheetBody.appendChild(node));
+            accountSheetBody.scrollTop = scrollTop;
+        }
+
+        function accountOpen(view, reason) {
+            accountView = ACCOUNT_VIEWS.indexOf(view) !== -1 ? view : 'home';
+            accountReason = reason == null ? '' : String(reason);
+            accountStatusMessage = '';
+            accountStatusKind = '';
+            accountSheetOpen = true;
+            accountSheet.hidden = false;
+            closeProfileMenu();
+            setOpen(true);
+            accountRender();
+
+            if (accountView === 'plans' && accountCheckout) startAccountPaymentPolling();
+            else stopAccountPaymentPolling();
+
+            setTimeout(() => {
+                if (!accountSheetOpen) return;
+                try { accountClose.focus({ preventScroll: true }); } catch (_) { /* ignore */ }
+            }, 40);
+        }
+
+        function accountBack() {
+            if (accountBusy) return;
+            accountView = 'home';
+            accountReason = '';
+            accountStatusMessage = '';
+            accountStatusKind = '';
+            stopAccountPaymentPolling();
+            accountRender();
+        }
+
+        function closeAccountSheet(silent) {
+            if (!accountSheetOpen) return;
+            accountSheetOpen = false;
+            accountStatusMessage = '';
+            accountStatusKind = '';
+            stopAccountPaymentPolling();
+            accountSheet.hidden = true;
+            accountButton.classList.remove('on');
+            accountButton.setAttribute('aria-expanded', 'false');
+            if (!silent) {
+                try { accountButton.focus({ preventScroll: true }); } catch (_) { /* ignore */ }
+            }
+        }
+
+        async function startGoogleLogin(referralCode) {
+            if (accountBusy) return;
+            accountBusy = true;
+            accountStatusMessage = '';
+            accountStatusKind = '';
+            accountRender();
+
+            try {
+                const payload = { action: 'account_login_google' };
+                const code = String(referralCode || '').trim();
+                if (code) payload.referralCode = code;
+                const result = await send(payload);
+
+                if (!result || result.ok === false) {
+                    if (result && result.signedOut) accountResetState();
+                    accountStatusMessage = accountErrorText(result, 'Google sign-in failed. Try again.');
+                    accountStatusKind = 'error';
+                    return;
+                }
+
+                accountView = 'home';
+                accountApplyStatus(result);
+                accountReferral = '';
+                accountReferralInput = '';
+                accountStatusMessage = result.appliedReferral ? 'Signed in. Referral code applied.' : 'Signed in.';
+                accountStatusKind = 'success';
+                showToast('Signed in to Infotray.', 'success');
+                accountRefreshUsage();
+            } catch (_) {
+                accountStatusMessage = 'Google sign-in failed. Reload the page and try again.';
+                accountStatusKind = 'error';
+            } finally {
+                accountBusy = false;
+                accountRender();
+            }
+        }
+
+        async function validateReferral(rawCode) {
+            if (accountBusy) return;
+            const code = String(rawCode || '').trim().toUpperCase();
+            if (!code) {
+                accountSetMessage('Enter a referral code first.', 'error');
+                return;
+            }
+            accountReferralInput = code;
+
+            accountBusy = true;
+            accountStatusMessage = '';
+            accountStatusKind = '';
+            accountRender();
+
+            let valid = false;
+            try {
+                const result = await send({ action: 'account_validate_referral', code });
+                if (!result || result.ok === false) {
+                    accountStatusMessage = accountErrorText(result, 'Could not validate that code.');
+                    accountStatusKind = 'error';
+                } else if (!result.valid) {
+                    accountStatusMessage = accountErrorText(result, 'That referral code is not valid.');
+                    accountStatusKind = 'error';
+                } else {
+                    accountReferral = String(result.code || code).trim().toUpperCase();
+                    accountStatusMessage = accountErrorText(result, 'Referral code is valid. Continue with Google.');
+                    accountStatusKind = 'success';
+                    valid = true;
+                }
+            } catch (_) {
+                accountStatusMessage = 'Could not validate the code. Try again.';
+                accountStatusKind = 'error';
+            } finally {
+                accountBusy = false;
+                accountRender();
+            }
+
+            if (valid) await startGoogleLogin(accountReferral);
+        }
+
+        async function startCheckout() {
+            if (accountBusy) return;
+            if (!accountSignedIn()) {
+                accountOpen('login');
+                return;
+            }
+            if (accountPro()) return;
+
+            accountBusy = true;
+            accountStatusMessage = '';
+            accountStatusKind = '';
+            accountRender();
+
+            try {
+                const result = await send({ action: 'account_create_checkout' });
+                if (!result || result.ok === false) {
+                    accountStatusMessage = accountErrorText(result, 'Could not start checkout.');
+                    accountStatusKind = 'error';
+                    return;
+                }
+                accountCheckout = {
+                    orderId: result.orderId,
+                    amount: result.amount,
+                    mode: result.mode
+                };
+                accountStatusMessage = 'Payment opened in browser. Complete it, then check payment.';
+                accountStatusKind = 'success';
+                showToast('Payment opened in browser.', 'info');
+                startAccountPaymentPolling();
+            } catch (_) {
+                accountStatusMessage = 'Could not start checkout. Try again.';
+                accountStatusKind = 'error';
+            } finally {
+                accountBusy = false;
+                accountRender();
+            }
+        }
+
+        async function checkAccountPayment(silent) {
+            if (!accountCheckout || !accountCheckout.orderId || accountPaymentChecking) return;
+            accountPaymentChecking = true;
+
+            try {
+                const result = await send({ action: 'account_payment_status', orderId: accountCheckout.orderId });
+                if (!result || result.ok === false) {
+                    if (!silent) {
+                        accountStatusMessage = accountErrorText(result, 'Could not check the payment yet.');
+                        accountStatusKind = 'error';
+                        accountRenderSheet();
+                    }
+                    return;
+                }
+
+                const status = String(result.status || '').toLowerCase();
+                const paid = status === 'paid' || status === 'succeeded' || status === 'captured' || status === 'success';
+
+                if (paid) {
+                    accountCheckout = null;
+                    stopAccountPaymentPolling();
+                    accountState.plan = result.plan || accountState.plan;
+                    accountStatusMessage = 'Payment confirmed. Pro is active.';
+                    accountStatusKind = 'success';
+                    showToast('Payment confirmed. Pro is active.', 'success');
+                    accountRender();
+                    accountRefreshStatus();
+                    accountRefreshUsage();
+                    return;
+                }
+
+                if (!silent) {
+                    accountStatusMessage = 'Payment is ' + (status || 'pending') + '. If you just paid, wait a few seconds and check again.';
+                    accountStatusKind = '';
+                    accountRenderSheet();
+                }
+            } catch (_) {
+                if (!silent) {
+                    accountStatusMessage = 'Could not check the payment. Try again.';
+                    accountStatusKind = 'error';
+                    accountRenderSheet();
+                }
+            } finally {
+                accountPaymentChecking = false;
+            }
+        }
+
+        function startAccountPaymentPolling() {
+            stopAccountPaymentPolling();
+            if (!accountCheckout) return;
+            accountPaymentTimer = setInterval(() => {
+                if (!accountSheetOpen || accountView !== 'plans' || !accountCheckout) {
+                    stopAccountPaymentPolling();
+                    return;
+                }
+                checkAccountPayment(true);
+            }, ACCOUNT_PAYMENT_POLL_MS);
+        }
+
+        function stopAccountPaymentPolling() {
+            if (!accountPaymentTimer) return;
+            clearInterval(accountPaymentTimer);
+            accountPaymentTimer = null;
+        }
+
+        async function redeemAccountCode() {
+            if (!accountSignedIn()) {
+                accountOpen('login');
+                return;
+            }
+            if (accountBusy) return;
+
+            const code = await askPrompt('Redeem a code', 'Enter your referral or upgrade code.', '');
+            if (code == null) return;
+
+            const clean = String(code).trim().toUpperCase();
+            if (!clean) {
+                showToast('Enter a code first.', 'error');
+                return;
+            }
+
+            accountBusy = true;
+            accountStatusMessage = '';
+            accountStatusKind = '';
+            accountRender();
+
+            try {
+                const result = await send({ action: 'account_redeem_code', code: clean });
+                if (!result || result.ok === false || !result.applied) {
+                    if (result && result.signedOut) accountResetState();
+                    accountStatusMessage = accountErrorText(result, 'That code could not be redeemed.');
+                    accountStatusKind = 'error';
+                    return;
+                }
+                if (result.plan) accountState.plan = result.plan;
+                accountStatusMessage = result.message && String(result.message).trim()
+                    ? String(result.message).trim()
+                    : 'Code applied. Your plan is updated.';
+                accountStatusKind = 'success';
+                showToast('Code applied.', 'success');
+                accountRefreshStatus();
+            } catch (_) {
+                accountStatusMessage = 'Could not redeem the code. Try again.';
+                accountStatusKind = 'error';
+            } finally {
+                accountBusy = false;
+                accountRender();
+            }
+        }
+
+        async function refreshAccountPlan() {
+            if (accountBusy) return;
+            accountBusy = true;
+            accountStatusMessage = '';
+            accountStatusKind = '';
+            accountRender();
+
+            try {
+                const result = await send({ action: 'account_refresh' });
+                if (!result || result.ok === false) {
+                    accountStatusMessage = accountErrorText(result, 'Could not refresh the plan.');
+                    accountStatusKind = 'error';
+                    return;
+                }
+                accountApplyStatus(result);
+                accountStatusMessage = 'Plan refreshed.';
+                accountStatusKind = 'success';
+                showToast('Plan refreshed.', 'success');
+                accountRefreshUsage();
+            } catch (_) {
+                accountStatusMessage = 'Could not refresh the plan. Try again.';
+                accountStatusKind = 'error';
+            } finally {
+                accountBusy = false;
+                accountRender();
+            }
+        }
+
+        async function signOutAccount() {
+            if (accountBusy) return;
+            const confirmed = await askConfirm(
+                'Sign out of your account? Your encrypted vault stays on this device.',
+                'Sign out'
+            );
+            if (!confirmed) return;
+
+            accountBusy = true;
+            try {
+                await send({ action: 'account_logout' });
+            } catch (_) {
+                /* sign out locally even if the background is unavailable */
+            }
+            accountBusy = false;
+            accountReferral = '';
+            accountView = 'home';
+            accountResetState();
+            accountStatusMessage = 'Signed out.';
+            accountStatusKind = 'success';
+            accountRender();
+            showToast('Signed out of Infotray.', 'info');
+        }
+
+        async function submitBugReport(description) {
+            if (accountBusy) return;
+            const text = String(description || '').trim();
+            if (text.length < 5) {
+                accountSetMessage('Describe the issue in a little more detail.', 'error');
+                return;
+            }
+            accountBugDraft = text;
+
+            accountBusy = true;
+            accountStatusMessage = '';
+            accountStatusKind = '';
+            accountRender();
+
+            try {
+                const result = await send({
+                    action: 'account_bug_report',
+                    description: text.slice(0, 2000),
+                    appVersion: accountVersion(),
+                    platform: String(navigator.userAgent || '').slice(0, 120)
+                });
+                if (!result || result.ok === false) {
+                    accountStatusMessage = accountErrorText(result, 'Could not send the report.');
+                    accountStatusKind = 'error';
+                    return;
+                }
+                accountStatusMessage = 'Thanks! Your report was sent.';
+                accountStatusKind = 'success';
+                accountBugDraft = '';
+                showToast('Bug report sent.', 'success');
+            } catch (_) {
+                accountStatusMessage = 'Could not send the report. Try again.';
+                accountStatusKind = 'error';
+            } finally {
+                accountBusy = false;
+                accountRender();
+            }
+        }
+
+        function exportSettings() {
+            try {
+                const categories = vault && vault.settings && vault.settings.categories
+                    ? Object.assign({}, vault.settings.categories)
+                    : Object.assign({}, DEFAULT_CATEGORIES);
+                const payload = {
+                    app: 'Infotray',
+                    kind: 'infotray-settings',
+                    version: 1,
+                    exportedAt: new Date().toISOString(),
+                    settings: {
+                        theme: themePref,
+                        categories,
+                        activeProfileId: activeProfileId || savedActiveProfileId || null
+                    }
+                };
+                const date = new Date().toISOString().slice(0, 10);
+                downloadJson(payload, 'infotray-settings-' + date + '.json');
+                showToast('Settings exported.', 'success');
+            } catch (_) {
+                showToast('Could not export settings.', 'error');
+            }
+        }
+
+        async function importSettingsFile(file) {
+            if (!file) return;
+
+            let raw;
+            try {
+                raw = JSON.parse(await file.text());
+            } catch (_) {
+                showToast('That file is not valid JSON.', 'error');
+                return;
+            }
+
+            if (
+                !raw ||
+                typeof raw !== 'object' ||
+                Array.isArray(raw) ||
+                raw.app !== 'Infotray' ||
+                raw.kind !== 'infotray-settings' ||
+                !raw.settings ||
+                typeof raw.settings !== 'object' ||
+                Array.isArray(raw.settings)
+            ) {
+                showToast('That file is not an Infotray settings export.', 'error');
+                return;
+            }
+
+            const settings = raw.settings;
+            const applied = [];
+            let note = '';
+
+            if (settings.theme === 'light' || settings.theme === 'dark' || settings.theme === 'auto') {
+                setThemePreference(settings.theme, true);
+                applied.push('theme');
+            }
+
+            const categories = settings.categories && typeof settings.categories === 'object' && !Array.isArray(settings.categories)
+                ? normalizeCategories(settings.categories)
+                : null;
+
+            if (vault) {
+                if (categories) {
+                    pushUndo();
+                    const snapshot = undoStack[undoStack.length - 1];
+                    vault.settings.categories = categories;
+                    const saved = await persistVault();
+                    if (saved) {
+                        applied.push('categories');
+                        renderTabs();
+                        renderVault();
+                    } else {
+                        undoStack.pop();
+                        updateUndoButton();
+                        if (vault) {
+                            restoreVaultSnapshot(snapshot, activeProfileId);
+                            renderTabs();
+                            renderVault();
+                        }
+                        note = ' Categories could not be saved.';
+                    }
+                }
+
+                const profileId = typeof settings.activeProfileId === 'string' ? settings.activeProfileId : '';
+                if (profileId && vault.profiles.some((profile) => profile.id === profileId)) {
+                    activeProfileId = profileId;
+                    persistActiveProfile();
+                    if (editorView.classList.contains('active')) closeEditor();
+                    else renderVault();
+                    renderProfiles();
+                    applied.push('active profile');
+                }
+            } else if (categories || settings.activeProfileId) {
+                note = ' Unlock the vault to import categories and the active profile.';
+            }
+
+            const summary = applied.length
+                ? 'Imported ' + applied.join(', ') + '.' + note
+                : 'Settings file read, but nothing was applied.' + note;
+
+            if (accountSheetOpen) {
+                accountView = 'home';
+                accountStatusMessage = summary;
+                accountStatusKind = applied.length ? 'success' : 'error';
+                accountRender();
+            } else {
+                showToast(summary, applied.length ? 'success' : 'error');
+            }
+        }
+
         /* -------------------------------------------------------------- */
         /* visibility / open-close                                        */
         /* -------------------------------------------------------------- */
@@ -4690,11 +6564,13 @@
                 touchActivity();
                 buildGlass();
                 setTimeout(() => {
+                    if (accountSheetOpen) return;
                     if (authView.classList.contains('active')) authPass.focus();
                     else if (!editorView.classList.contains('active')) tray.focus({ preventScroll: true });
                 }, 380);
             } else {
                 cancelDrag();
+                closeAccountSheet(true);
                 const active = shadow.activeElement;
                 if (active && active !== shadow.body && tray.contains(active)) {
                     try { pill.focus({ preventScroll: true }); } catch (_) { /* ignore */ }
@@ -4812,6 +6688,40 @@
             openProfileMenu();
         });
 
+        accountButton.addEventListener('click', (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            if (accountSheetOpen) closeAccountSheet();
+            else accountOpen('home');
+        });
+
+        accountClose.addEventListener('click', (event) => {
+            event.preventDefault();
+            closeAccountSheet();
+        });
+
+        accountBackButton.addEventListener('click', (event) => {
+            event.preventDefault();
+            accountBack();
+        });
+
+        settingsImportFile.addEventListener('change', async () => {
+            const file = settingsImportFile.files && settingsImportFile.files[0];
+            settingsImportFile.value = '';
+            if (!file) return;
+            await importSettingsFile(file);
+        });
+
+        document.addEventListener('pointerdown', (event) => {
+            if (!accountSheetOpen) return;
+
+            let hit = null;
+            try { hit = shadow.elementFromPoint(event.clientX, event.clientY); } catch (_) { /* ignore */ }
+            if (hit && (tray.contains(hit) || modal.contains(hit))) return;
+
+            closeAccountSheet(true);
+        }, true);
+
         document.addEventListener('pointerdown', (event) => {
             if (profileMenu.hidden) return;
 
@@ -4831,6 +6741,10 @@
         submitButton.addEventListener('click', saveEditor);
 
         addFieldButton.addEventListener('click', () => {
+            if (totalFieldCount() + editorNewPairCount() + 1 > fieldLimit()) {
+                blockNewFields();
+                return;
+            }
             const pair = createPair();
             pair.label.focus();
         });
@@ -4890,6 +6804,12 @@
                 return;
             }
 
+            if (accountSheetOpen) {
+                event.preventDefault();
+                closeAccountSheet();
+                return;
+            }
+
             if (editorView.classList.contains('active')) {
                 event.preventDefault();
                 closeEditor();
@@ -4921,11 +6841,25 @@
         ui = {
             toggle,
             onLocked,
-            showFillResult
+            showFillResult,
+            onAccountUpdated() {
+                accountRefreshStatus();
+                accountRefreshUsage();
+            },
+            accountOpen,
+            accountSignedIn,
+            accountPro,
+            accountLimits,
+            accountUsage,
+            accountRefreshStatus,
+            accountRender,
+            accountSetPlan,
+            accountApplyStatus
         };
 
         setView('auth');
         hydrateIcons(shadow);
+        accountRender();
         resolvedTheme = detectTheme();
         applyTheme();
         syncReveal();
@@ -4965,6 +6899,8 @@
             } catch (_) {
                 savedActiveProfileId = null;
             }
+            void accountRefreshUsage();
+            void accountRefreshStatus();
             await refreshStatus();
         })();
 

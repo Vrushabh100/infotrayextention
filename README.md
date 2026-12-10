@@ -1,10 +1,15 @@
-# Infotray
+# Infotray 2.2.0
 
 Encrypted identity vault with secure in-page autofill. A floating glass tray that stays out of
 the way until you need it: open it with `Alt + I` (or the toolbar button), then drag a saved field
 straight onto any form input.
 
 ![Infotray](store/screenshot-light-1280x800.png)
+
+Infotray 2.2.0 is an extension-first release. The vault, field values and files stay on the
+device. An optional Google account adds plan, referral, purchase and bug-report features; those
+actions contact the Infotray backend explicitly and never receive vault contents. The website is
+download-only.
 
 ## Highlights
 
@@ -30,6 +35,9 @@ straight onto any form input.
 - **Encrypted backup** — export a single profile as an encrypted backup from its menu row, and
   import it into any profile. Profile backups are AES-GCM sealed with their own password. Older
   whole-vault backups can still be imported from the lock screen.
+- **Optional account** — the account sheet supports Google sign-in, plan and usage display,
+  referral codes, the one-time Pro purchase and bug reports. These actions run only when started
+  by the user.
 - **Light / dark / auto** — follows the OS theme unless you pick one; the choice is remembered.
 - **Undo and auto-lock** — undo the last add, edit or delete; the vault locks itself after 5 minutes
   of inactivity.
@@ -41,7 +49,9 @@ straight onto any form input.
 3. Choose **Load unpacked** and select the `extension/` folder of this repository.
 4. Pin the Infotray icon, or press `Alt + I` on any normal web page.
 
-The extension has no build step: `extension/` is the shippable folder.
+The extension has no build step: `extension/` is the shippable folder. Version 2.2.0 pins the
+extension ID `plhfdejgildalnehgcmpiaoajooedgpc` with the manifest `key` so the Google OAuth
+redirect URI stays stable across installs.
 
 ## Use it
 
@@ -58,13 +68,34 @@ The extension has no build step: `extension/` is the shippable folder.
 | Back up one profile | Avatar menu → download icon on that profile's row |
 | Restore a profile | Avatar menu → upload icon on the target profile's row |
 | Whole-vault import | On the lock screen → **Import backup** |
+| Account, plan and support | The account sheet from the tray header |
 | Lock now | Padlock icon in the tray header |
+
+### Plans and limits
+
+The backend is the source of truth for plan limits, and the extension also enforces them in the
+tray.
+
+| Capability | Free | Pro (lifetime) |
+|---|---|---:|
+| Profiles | 2 | unlimited |
+| Saved fields | 10 (2 while signed out) | unlimited |
+| Drag-to-fill drops | 50 | unlimited |
+| File uploads | not available | up to 2.5 MB each |
+| AES-GCM, auto-lock, site confirmation | yes | yes |
+| Encrypted backup | yes | yes |
+| Priority support / early builds | no | yes |
+
+Pro is a one-time **₹499 (INR 499)** lifetime purchase. The purchase starts from the extension
+account sheet, opens the backend-hosted checkout in the browser, and activates Pro on the account
+after the backend verifies the payment. There is no recurring billing.
 
 ### What can be filled
 
 - Text inputs, textareas and `contenteditable` regions in the page and in same-origin or
   cross-origin iframes (content script runs in every frame).
-- File inputs: drag a field that has an attachment; the file is attached to the input.
+- File inputs: drag a field that has an attachment; the file is attached to the input. File
+  uploads require Pro.
 - Other control types (select, radio, checkbox, date) are deliberately not auto-filled.
 - The first password/email drop on a site asks for confirmation; approve once per page load.
 
@@ -83,7 +114,14 @@ The extension has no build step: `extension/` is the shippable folder.
   and when the browser session ends.
 - **Portable backups:** profile and whole-vault exports contain only the password envelope, so they
   can be restored on another device. They are deliberately not device-bound.
-- **No network:** the extension makes no requests. There is no analytics, sync or remote config.
+- **Local vault, explicit network actions:** the vault and fill engine make no network requests and
+  contain no analytics, sync, telemetry or remote configuration. Network access is limited to
+  account actions the user starts from the account sheet: Google sign-in, plan refresh, referral
+  validation or redemption, Pro checkout and payment status, and bug reports.
+- **Account and payment metadata:** those explicit actions send the Google identity needed for the
+  account (name, email, profile photo), plan and referral state, device identifier, order and
+  payment status, and the text the user submits in a bug report. They never send field names,
+  values, attachments or vault decryption material.
 - **UI isolation:** the tray lives in a closed shadow root with `all: initial` reset, so host page
   CSS cannot leak in and vault text cannot leak out through the DOM.
 - **Domain locks:** legacy per-field domain locks are still enforced at drag time. Independently,
@@ -91,53 +129,128 @@ The extension has no build step: `extension/` is the shippable folder.
 - **No stored password:** the master password is never written to disk, and no password verifier is
   stored. Unlock succeeds only if AES-GCM authentication of the vault succeeds.
 
+### Permissions
+
+| Permission | Why |
+|---|---|
+| `storage` | Encrypted vault, preferences and tray geometry |
+| `identity` | Google sign-in through `chrome.identity.launchWebAuthFlow` |
+| `host_permissions: https://infotrayserver-1.onrender.com/*` | Account, plan, referral, payment and bug-report API calls |
+| Content script on `<all_urls>` | Tray UI and drag-to-fill in every frame |
+
+The extension ships no OAuth client secret. `config.js` contains only public values: the backend
+base URL, the public Google OAuth client ID and the extension version.
+
+### Google OAuth setup
+
+These are public setup values, not secrets:
+
+- Pinned extension ID: `plhfdejgildalnehgcmpiaoajooedgpc`
+- Google OAuth redirect URI for that ID:
+  `https://plhfdejgildalnehgcmpiaoajooedgpc.chromiumapp.org/`
+- Public client ID in `config.js`:
+  `682635040069-00r8kgg48job3mjojnepk0b9i60lb4s9.apps.googleusercontent.com`
+
+The Google Cloud OAuth client must list the redirect URI above and match the backend's
+`GOOGLE_CLIENT_ID`. Keep the OAuth client secret on the backend only. See
+`../docs/EXTENSION-AUTH-SETUP.md` for the console steps.
+
 ### Storage limits
 
 - A vault lives in `chrome.storage.local` under `infotray_vault_enc_v1`, sealed by a device key that
   lives in the extension's IndexedDB.
-- Each attachment is capped at 2.5 MB; large files are rejected with a toast.
+- File uploads are Pro-only and each attachment is capped at 2.5 MB; large files are rejected with a
+  toast.
 - Exports are password-only envelopes, so a backup is useless without the master password and can be
   restored on another device.
 
 ## Privacy
 
-See [PRIVACY.md](PRIVACY.md). Short version: everything stays on the device, nothing is transmitted,
-and only the data you type into the tray is stored.
+See [PRIVACY.md](PRIVACY.md). Short version: vault fields and files stay local and encrypted. The
+optional account sends only account, plan, referral, payment and bug-report metadata when you start
+those actions; it never sends vault contents. The website is download-only.
 
 ## Project layout
 
 | Path | What it is |
 |---|---|
 | `extension/` | The shippable Manifest V3 extension |
-| `extension/content.js` | Tray UI, vault model, drag-to-fill, keyboard handling |
-| `extension/background.js` | Crypto service worker (PBKDF2, AES-GCM, device key, session key) |
+| `extension/content.js` | Tray UI, vault model, drag-to-fill, keyboard handling, account sheet |
+| `extension/background.js` | Crypto service worker, account API bridge, Google OAuth, plan and usage |
+| `extension/config.js` | Public backend URL, Google OAuth client ID and version |
 | `extension/liquid-glass.js` | Vendored liquid-glass refraction engine |
-| `extension/manifest.json` | MV3 manifest, icons, `Alt+I` command |
-| `dist/` | Upload-ready store zip |
+| `extension/manifest.json` | MV3 manifest, pinned key, icons, permissions, `Alt+I` command |
+| `dist/` | Upload-ready release ZIPs, including `infotray-2.2.0.zip` |
 | `store/` | Listing copy and 1280×800 screenshots |
 
 ## Packaging for the store
 
-The upload bundle is produced with:
+The 2.2.0 upload bundle is produced from the `extension/` folder so `manifest.json` is at the ZIP
+root:
 
 ```powershell
-Compress-Archive -Path extension\* -DestinationPath dist\infotray-2.1.3.zip -Force
+$src = "extension"
+$zip = "dist\infotray-2.2.0.zip"
+Add-Type -AssemblyName System.IO.Compression
+$files = @("manifest.json","config.js","background.js","content.js","liquid-glass.js",
+           "icons/icon16.png","icons/icon48.png","icons/icon128.png")
+$fs = [System.IO.File]::Open((Join-Path $PWD $zip), [System.IO.FileMode]::Create)
+$za = New-Object System.IO.Compression.ZipArchive($fs, [System.IO.Compression.ZipArchiveMode]::Create, $false)
+foreach ($rel in $files) {
+  $entry = $za.CreateEntry($rel, [System.IO.Compression.CompressionLevel]::Optimal)
+  $out = $entry.Open(); $in = [System.IO.File]::OpenRead((Join-Path $PWD "$src/$rel"))
+  try { $in.CopyTo($out) } finally { $in.Dispose(); $out.Dispose() }
+}
+$za.Dispose(); $fs.Dispose()
+Get-FileHash .\dist\infotray-2.2.0.zip -Algorithm SHA256
 ```
 
 The archive contains `manifest.json` at its root, as both Chrome Web Store and Edge Add-ons expect.
+
+Current 2.2.0 artifact:
+
+| Value | Result |
+|---|---|
+| File | `dist/infotray-2.2.0.zip` |
+| Exact size | 85,506 bytes |
+| SHA-256 | `8BD78F400FBF9D005C38091CD6CC1A68DD326D5071BFE3A15F7BEC3C0BFB5937` |
+| Entries | 8, including `manifest.json`, `config.js`, `background.js`, `content.js`, `liquid-glass.js` and the three icons |
+
+Release values are also recorded in the root release notes and `docs/VERSION-TRACKING.md`.
+
 Store checklist:
 
 - [x] MV3 manifest, `name`, `description`, `version` and 16/48/128 px icons
 - [x] No remote code, no `eval`, no inline scripts
-- [x] Single required permission (`storage`); content script matches `<all_urls>`
+- [x] Pinned extension ID and stable Google OAuth redirect URI
+- [x] Permissions limited to `storage`, `identity` and the Infotray backend host
 - [x] Encrypted storage, memory-only key, idle auto-lock
 - [x] Device-bound vault key in IndexedDB; portable password-only backups
 - [x] First-credential site confirmation
-- [x] No network requests, no analytics
+- [x] Account, plan, referral, purchase and bug-report actions are explicit and send no vault data
+- [x] Website is download-only
 
 ## Changelog
 
-### Infotray 2.1.3
+### Infotray 2.2.0 — 10 December 2026
+
+- Extension-first release: the extension now owns the account sheet, plan and usage display,
+  referral entry, Pro purchase entry point, payment-status polling and bug reporting.
+- Added the optional Google account flow with PKCE, the pinned extension ID and the public OAuth
+  configuration in `config.js`.
+- Added `identity` and the Infotray backend host permission; the vault and fill engine still make no
+  network requests.
+- Free limits are 2 profiles, 10 saved fields, 50 drag-to-fill drops and no file uploads. Pro is a
+  one-time ₹499 lifetime purchase with unlimited profiles, fields and drags plus file uploads up to
+  2.5 MB each.
+- The website is now a download-only surface. Accounts, referrals, Pro checkout and support live in
+  the extension and its backend.
+- Account and payment metadata are sent only for actions the user starts; field names, values,
+  attachments and vault decryption material never leave the device.
+- Added `config.js` to both extension copies and rebuilt the release ZIP with `manifest.json` at the
+  root.
+
+### 2.1.3 — 9 December 2026
 
 - Added a full-width **Update profile** row above **Add profile** in the avatar menu; it edits
   the active profile's display name with the existing glass modal, prefilled and validated to
@@ -205,10 +318,13 @@ COPYING THIS EXTENSION'S FUNCTIONALITIES, CODE, DESIGN, AND IDEA ARE STRICTLY RE
 
 ## Known limitations
 
-- Single-device: there is no cloud sync; move data with an encrypted backup.
+- The vault has no cloud sync; move data with an encrypted backup.
 - The local vault is bound to this browser profile. If the extension's IndexedDB (device key) is
   cleared, restore a portable backup; the password alone cannot open the old local blob.
 - Site confirmation is per page load, not a persistent allowlist.
 - Drag-to-fill intentionally supports text and file inputs only.
+- An account is optional for the local vault, but plan, referral, purchase and bug-report features
+  require the backend. Signing out keeps the local vault intact.
+- The website is download-only and does not host accounts, sign-in, checkout or payments.
 - On `chrome://`, `edge://` and other privileged pages, content scripts cannot run, so the tray is
   unavailable there.
