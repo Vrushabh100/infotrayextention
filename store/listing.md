@@ -44,12 +44,13 @@ ACCOUNT AND PLANS
 
 FAST TO USE
 • Floating liquid-glass tray that stays out of the way
+• Rectangular profile control and a circular account ring (mint Free, rainbow Pro)
 • Add several label/value fields in one pass
 • Drag to fill text fields and attach files to upload inputs
 • First credential drop on a site asks for confirmation
 • Keyboard copy: focus a row and press Enter, then paste
 • Frequently used fields rise to the top; organise with categories
-• Multiple profiles (Self, family, clients) from the header avatar menu
+• Multiple profiles (Self, family, clients) from the header profile control
 • Undo the last add, edit or delete
 • Light, dark and automatic themes
 
@@ -111,4 +112,4 @@ contain no personal data.
 
 ## Version
 
-Infotray 2.2.0 — see `extension/manifest.json`.
+Infotray 2.2.1 — see `extension/manifest.json`.

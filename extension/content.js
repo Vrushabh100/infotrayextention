@@ -1164,12 +1164,12 @@
         .lock-mini:disabled { opacity: 0.3; cursor: default; }
 
         .profile-btn {
-            width: 26px;
+            width: 42px;
             height: 26px;
             flex: 0 0 auto;
             display: grid;
             place-items: center;
-            border-radius: 50%;
+            border-radius: 8px;
             border: 1px solid rgba(15, 23, 42, 0.12);
             background: rgba(255, 255, 255, 0.5);
             color: var(--fg);
@@ -1180,12 +1180,14 @@
         }
         .profile-btn svg { width: 13px; height: 13px; }
         .profile-btn:hover { background: rgba(255, 255, 255, 0.72); }
+        .profile-btn:active { background: rgba(255, 255, 255, 0.62); }
         #it-root[data-theme="dark"] .profile-btn {
             border-color: rgba(255, 255, 255, 0.16);
             background: rgba(255, 255, 255, 0.12);
             box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.14);
         }
         #it-root[data-theme="dark"] .profile-btn:hover { background: rgba(255, 255, 255, 0.18); }
+        #it-root[data-theme="dark"] .profile-btn:active { background: rgba(255, 255, 255, 0.15); }
         .profile-btn.on { box-shadow: 0 0 0 3px rgba(120, 135, 155, 0.28), inset 0 1px 1px rgba(255, 255, 255, 0.6); }
 
         .new-btn svg { width: 14px; height: 14px; }
@@ -1309,6 +1311,8 @@
             flex: 0 0 auto;
             display: grid;
             place-items: center;
+            isolation: isolate;
+            overflow: visible;
             border-radius: 50%;
             border: 1px solid rgba(15, 23, 42, 0.14);
             background: rgba(255, 255, 255, 0.52);
@@ -1316,10 +1320,11 @@
             padding: 0;
             cursor: pointer;
             box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.7);
-            transition: background 0.15s ease, box-shadow 0.15s ease;
+            transition: background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
         }
 
         .account-btn:hover { background: rgba(255, 255, 255, 0.74); }
+        .account-btn:active { background: rgba(255, 255, 255, 0.62); }
 
         #it-root[data-theme="dark"] .account-btn {
             border-color: rgba(255, 255, 255, 0.16);
@@ -1328,10 +1333,74 @@
         }
 
         #it-root[data-theme="dark"] .account-btn:hover { background: rgba(255, 255, 255, 0.18); }
+        #it-root[data-theme="dark"] .account-btn:active { background: rgba(255, 255, 255, 0.15); }
 
-        .account-btn.on { box-shadow: 0 0 0 3px rgba(120, 135, 155, 0.24), inset 0 1px 1px rgba(255, 255, 255, 0.6); }
+        .account-btn::before,
+        .account-btn::after {
+            content: "";
+            position: absolute;
+            border-radius: 50%;
+            pointer-events: none;
+            opacity: 0;
+        }
+
+        .account-btn::before {
+            inset: -2px;
+            z-index: 0;
+            -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2.5px));
+            mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2.5px));
+        }
+
+        .account-btn::after {
+            inset: -4px;
+            z-index: -1;
+            filter: blur(5px);
+        }
+
+        .account-btn[data-plan="guest"]::before {
+            opacity: 0.55;
+            background: conic-gradient(from 210deg, rgba(148, 163, 184, 0.4), rgba(203, 213, 225, 0.18), rgba(148, 163, 184, 0.4));
+        }
+
+        .account-btn[data-plan="free"]::before {
+            opacity: 1;
+            background: conic-gradient(from 210deg, #5eead4, #99f6e4, #2dd4bf, #7dd3c0, #5eead4);
+        }
+
+        .account-btn[data-plan="free"]::after {
+            opacity: 0.55;
+            background: radial-gradient(circle, rgba(45, 212, 191, 0.7), rgba(56, 189, 248, 0.16) 58%, transparent 72%);
+        }
+
+        .account-btn[data-plan="pro"]::before {
+            opacity: 1;
+            background: conic-gradient(from 0deg, #f97316, #fbbf24, #6ee7b7, #38bdf8, #8b5cf6, #ec4899, #f97316);
+            animation: it-account-rainbow-spin 7s linear infinite;
+        }
+
+        .account-btn[data-plan="pro"]::after {
+            opacity: 0.6;
+            background: conic-gradient(from 0deg, #f97316, #fbbf24, #6ee7b7, #38bdf8, #8b5cf6, #ec4899, #f97316);
+            animation: it-account-rainbow-spin 7s linear infinite;
+        }
+
+        #it-root[data-theme="dark"] .account-btn[data-plan="guest"]::before {
+            background: conic-gradient(from 210deg, rgba(148, 163, 184, 0.48), rgba(226, 232, 240, 0.22), rgba(148, 163, 184, 0.48));
+        }
+
+        #it-root[data-theme="dark"] .account-btn[data-plan="free"]::after { opacity: 0.42; }
+        #it-root[data-theme="dark"] .account-btn[data-plan="pro"]::after { opacity: 0.46; }
+
+        .account-btn:hover::before { filter: brightness(1.08) saturate(1.05); }
+
+        .account-btn.on {
+            border-color: rgba(120, 135, 155, 0.5);
+            box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.6), 0 0 0 2px rgba(120, 135, 155, 0.24);
+        }
 
         .account-btn-face {
+            position: relative;
+            z-index: 1;
             width: 100%;
             height: 100%;
             display: grid;
@@ -1356,36 +1425,16 @@
             text-shadow: none;
         }
 
-        .account-badge {
-            position: absolute;
-            right: -7px;
-            bottom: -4px;
-            padding: 1px 3px;
-            border-radius: 5px;
-            border: 1px solid rgba(15, 23, 42, 0.16);
-            background: rgba(255, 255, 255, 0.92);
-            color: var(--muted);
-            font: 800 7px/1.1 inherit;
-            letter-spacing: 0.04em;
-            pointer-events: none;
+        @keyframes it-account-rainbow-spin {
+            from { transform: rotate(0deg); }
+            to { transform: rotate(360deg); }
         }
 
-        .account-badge.pro {
-            border-color: rgba(245, 158, 11, 0.5);
-            background: linear-gradient(180deg, #fbbf24, #f59e0b);
-            color: #4a2c00;
-        }
-
-        #it-root[data-theme="dark"] .account-badge {
-            border-color: rgba(255, 255, 255, 0.2);
-            background: rgba(30, 36, 46, 0.92);
-            color: var(--muted);
-        }
-
-        #it-root[data-theme="dark"] .account-badge.pro {
-            border-color: rgba(245, 158, 11, 0.44);
-            background: linear-gradient(180deg, #fbbf24, #f59e0b);
-            color: #4a2c00;
+        @media (prefers-reduced-motion: reduce) {
+            .account-btn[data-plan="pro"]::before,
+            .account-btn[data-plan="pro"]::after {
+                animation: none;
+            }
         }
 
         .account-sheet {
@@ -2398,11 +2447,10 @@
                         <button type="button" class="icon-btn" id="it-theme" title="Toggle light / dark" aria-label="Toggle theme"></button>
                         <button type="button" class="icon-btn" id="it-undo" title="Undo" aria-label="Undo" data-ico="undo" disabled></button>
                         <button type="button" class="lock-mini" id="it-lock" title="Lock vault" aria-label="Lock vault" data-ico="lock"></button>
-                        <button type="button" class="account-btn" id="it-account-btn" title="Account" aria-label="Account" aria-expanded="false">
-                            <span class="account-btn-face" id="it-account-face" data-ico="account" aria-hidden="true"></span>
-                            <span class="account-badge" id="it-account-badge" hidden>FREE</span>
-                        </button>
                         <button type="button" class="profile-btn" id="it-profile-btn" title="Profiles" aria-label="Profiles" data-ico="user"></button>
+                        <button type="button" class="account-btn" id="it-account-btn" title="Account — Guest" aria-label="Account — Guest" aria-expanded="false" data-plan="guest">
+                            <span class="account-btn-face" id="it-account-face" data-ico="account" aria-hidden="true"></span>
+                        </button>
                         <button type="button" class="icon-btn" id="it-minimize" title="Close" aria-label="Close" data-ico="x"></button>
                     </div>
                 </div>
@@ -2593,7 +2641,6 @@
 
         const accountButton = byId('it-account-btn');
         const accountFace = byId('it-account-face');
-        const accountBadge = byId('it-account-badge');
         const accountSheet = byId('it-account-sheet');
         const accountSheetTitle = byId('it-account-title');
         const accountSheetBody = byId('it-account-body');
@@ -5549,20 +5596,20 @@
         function accountRender() {
             if (!accountButton || !accountFace) return;
 
-            const initials = accountSignedIn() ? accountInitials() : '';
+            const signedIn = accountSignedIn();
+            const planState = !signedIn ? 'guest' : (accountPro() ? 'pro' : 'free');
+            const initials = signedIn ? accountInitials() : '';
+
             accountFace.classList.toggle('has-initials', !!initials);
-            accountButton.classList.toggle('signed-in', accountSignedIn());
+            accountButton.classList.toggle('signed-in', signedIn);
             if (initials) accountFace.textContent = initials;
             else accountFace.innerHTML = iconSvg('account');
 
-            if (accountState.loading) {
-                accountBadge.hidden = true;
-            } else {
-                const pro = accountPro();
-                accountBadge.hidden = false;
-                accountBadge.textContent = pro ? 'PRO' : 'FREE';
-                accountBadge.classList.toggle('pro', pro);
-            }
+            accountButton.dataset.plan = planState;
+            const planName = planState === 'pro' ? 'Pro' : (planState === 'free' ? 'Free' : 'Guest');
+            const label = 'Account — ' + planName;
+            accountButton.title = label;
+            accountButton.setAttribute('aria-label', label);
 
             accountButton.classList.toggle('on', accountSheetOpen);
             accountButton.setAttribute('aria-expanded', accountSheetOpen ? 'true' : 'false');

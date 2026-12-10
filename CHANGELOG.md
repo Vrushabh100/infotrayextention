@@ -2,6 +2,18 @@
 
 All notable changes to Infotray. The extension version is the manifest version.
 
+## Infotray 2.2.1 — 11 December 2026
+
+- Header/UI refresh only. The profile control is now a separate rectangular button in the header,
+  moved beside the circular account control; it keeps the same profile menu actions.
+- The circular account control now shows plan state with a glow: mint for Free and an animated
+  rainbow ring for Pro. Signed-out guests use a neutral ring.
+- Removed the FREE/PRO badge from the account button. The plan is announced in the tooltip and
+  accessible label instead.
+- No changes to account, plan gating, vault format, cryptography, permissions, host permissions,
+  pinned extension ID or network behavior.
+- Rebuilt the release package as `infotray-2.2.1.zip` with `manifest.json` at the ZIP root.
+
 ## Infotray 2.2.0 — 10 December 2026
 
 - Extension-first release. The extension now owns the account sheet, plan and usage display,

@@ -1,4 +1,4 @@
-# Infotray 2.2.0
+# Infotray 2.2.1
 
 Encrypted identity vault with secure in-page autofill. A floating glass tray that stays out of
 the way until you need it: open it with `Alt + I` (or the toolbar button), then drag a saved field
@@ -6,7 +6,7 @@ straight onto any form input.
 
 ![Infotray](store/screenshot-light-1280x800.png)
 
-Infotray 2.2.0 is an extension-first release. The vault, field values and files stay on the
+Infotray 2.2.1 is an extension-first release. The vault, field values and files stay on the
 device. An optional Google account adds plan, referral, purchase and bug-report features; those
 actions contact the Infotray backend explicitly and never receive vault contents. The website is
 download-only.
@@ -26,8 +26,11 @@ download-only.
   lookalike or malicious page cannot silently receive a password.
 - **Keyboard friendly** — every row is focusable; `Enter`/`Space` copies the value. `Esc` closes the
   editor, profile menu, then the tray, in that order.
-- **Profiles** — keep separate vaults for Self, family or clients. The round avatar in the header
-  opens a menu to switch, update, delete, export or import a profile.
+- **Profiles** — keep separate vaults for Self, family or clients. The rectangular profile
+  control in the header opens a menu to switch, update, delete, export or import a profile.
+- **Plan glow** — the circular account button shows Free with a mint ring and Pro with an
+  animated rainbow ring. The old FREE/PRO badge is gone; the plan is announced in the tooltip
+  and accessible label.
 - **Categories and recency** — most-used fields first, then A–Z; previously pinned fields stay on
   top. Categories stay one tap away as pills.
 - **Multi-field editor** — each **Add field** row saves its own label + value, so one trip through
@@ -49,7 +52,7 @@ download-only.
 3. Choose **Load unpacked** and select the `extension/` folder of this repository.
 4. Pin the Infotray icon, or press `Alt + I` on any normal web page.
 
-The extension has no build step: `extension/` is the shippable folder. Version 2.2.0 pins the
+The extension has no build step: `extension/` is the shippable folder. Version 2.2.1 pins the
 extension ID `plhfdejgildalnehgcmpiaoajooedgpc` with the manifest `key` so the Google OAuth
 redirect URI stays stable across installs.
 
@@ -62,7 +65,7 @@ redirect URI stays stable across installs.
 | Add fields | **+ New field** → fill one or more label/value pairs → **Save field** |
 | Fill a form | Drag a row onto a text input or file picker |
 | Copy instead of drag | Focus a row, press `Enter` or `Space`, then paste (`Ctrl/Cmd + V`) |
-| Profiles | Round avatar in the header → switch, update, delete, export or import |
+| Profiles | Rectangular profile control in the header → switch, update, delete, export or import |
 | Update active profile | Avatar menu → **Update profile** (or the pencil on any profile row) |
 | Add a profile | Avatar menu → **+ Add profile** |
 | Back up one profile | Avatar menu → download icon on that profile's row |
@@ -180,17 +183,17 @@ those actions; it never sends vault contents. The website is download-only.
 | `extension/config.js` | Public backend URL, Google OAuth client ID and version |
 | `extension/liquid-glass.js` | Vendored liquid-glass refraction engine |
 | `extension/manifest.json` | MV3 manifest, pinned key, icons, permissions, `Alt+I` command |
-| `dist/` | Upload-ready release ZIPs, including `infotray-2.2.0.zip` |
+| `dist/` | Upload-ready release ZIPs, including `infotray-2.2.1.zip` |
 | `store/` | Listing copy and 1280×800 screenshots |
 
 ## Packaging for the store
 
-The 2.2.0 upload bundle is produced from the `extension/` folder so `manifest.json` is at the ZIP
+The 2.2.1 upload bundle is produced from the `extension/` folder so `manifest.json` is at the ZIP
 root:
 
 ```powershell
 $src = "extension"
-$zip = "dist\infotray-2.2.0.zip"
+$zip = "dist\infotray-2.2.1.zip"
 Add-Type -AssemblyName System.IO.Compression
 $files = @("manifest.json","config.js","background.js","content.js","liquid-glass.js",
            "icons/icon16.png","icons/icon48.png","icons/icon128.png")
@@ -202,18 +205,18 @@ foreach ($rel in $files) {
   try { $in.CopyTo($out) } finally { $in.Dispose(); $out.Dispose() }
 }
 $za.Dispose(); $fs.Dispose()
-Get-FileHash .\dist\infotray-2.2.0.zip -Algorithm SHA256
+Get-FileHash .\dist\infotray-2.2.1.zip -Algorithm SHA256
 ```
 
 The archive contains `manifest.json` at its root, as both Chrome Web Store and Edge Add-ons expect.
 
-Current 2.2.0 artifact:
+Current 2.2.1 artifact:
 
 | Value | Result |
 |---|---|
-| File | `dist/infotray-2.2.0.zip` |
-| Exact size | 85,506 bytes |
-| SHA-256 | `8BD78F400FBF9D005C38091CD6CC1A68DD326D5071BFE3A15F7BEC3C0BFB5937` |
+| File | `dist/infotray-2.2.1.zip` |
+| Exact size | 86,021 bytes |
+| SHA-256 | `B85FACDC7CD0FE0685216E6691CE96F26A26005D7483CAA6CCE7EBBDB1BE7F06` |
 | Entries | 8, including `manifest.json`, `config.js`, `background.js`, `content.js`, `liquid-glass.js` and the three icons |
 
 Release values are also recorded in the root release notes and `docs/VERSION-TRACKING.md`.
@@ -231,6 +234,18 @@ Store checklist:
 - [x] Website is download-only
 
 ## Changelog
+
+### Infotray 2.2.1 — 11 December 2026
+
+- Redesigned the tray header: the profile control is now a separate rectangular button moved
+  next to the account control, replacing the small round avatar.
+- The account control stays circular and gains a plan ring: mint for Free and an animated
+  rainbow ring for Pro. Signed-out guests keep a neutral ring.
+- Removed the FREE/PRO text badge; the current plan is now announced through the tooltip and
+  accessible label.
+- No changes to account, gating, vault, crypto or network behavior. Manifest permissions,
+  host permissions and the pinned extension ID are unchanged.
+- Rebuilt the release package as `infotray-2.2.1.zip` with `manifest.json` at the ZIP root.
 
 ### Infotray 2.2.0 — 10 December 2026
 

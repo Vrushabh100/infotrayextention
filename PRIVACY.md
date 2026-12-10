@@ -1,6 +1,6 @@
 # Infotray — Privacy Policy
 
-Last updated: 10 December 2026
+Last updated: 11 December 2026 · Applies to Infotray 2.2.1
 
 Infotray is an encrypted identity vault for desktop Chrome and Edge. Vault fields and files stay
 local and encrypted. An optional Google account adds plan, referral, purchase and bug-report
