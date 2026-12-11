@@ -1,4 +1,4 @@
-# Infotray 2.2.1
+# Infotray 2.2.2
 
 Encrypted identity vault with secure in-page autofill. A floating glass tray that stays out of
 the way until you need it: open it with `Alt + I` (or the toolbar button), then drag a saved field
@@ -6,7 +6,7 @@ straight onto any form input.
 
 ![Infotray](store/screenshot-light-1280x800.png)
 
-Infotray 2.2.1 is an extension-first release. The vault, field values and files stay on the
+Infotray 2.2.2 is an extension-first security release. The vault, field values and files stay on the
 device. An optional Google account adds plan, referral, purchase and bug-report features; those
 actions contact the Infotray backend explicitly and never receive vault contents. The website is
 download-only.
@@ -20,10 +20,11 @@ download-only.
 - **Device-bound keys** — a second, non-extractable AES key in IndexedDB wraps the vault. Copying
   the stored blob (or a backup) alone is not enough to decrypt the live vault.
 - **Master password never stored** — wrong passwords are rejected in the background service worker.
-- **Drag to fill** — drag a row onto a text input or file upload to fill it instantly. No clipboard
+- **Drag to fill** — drag a row onto a text input or file upload to fill it instantly in the top
+  frame and in same-origin iframes. Cross-origin iframe fill is disabled for security. No clipboard
   round-trip, no page permissions beyond content-script injection.
-- **Site confirmation** — the first credential drop on a new site asks for confirmation, so a
-  lookalike or malicious page cannot silently receive a password.
+- **Site confirmation** — the first credential or file drop on a new site asks for confirmation, so
+  a lookalike or malicious page cannot silently receive a password or attachment.
 - **Keyboard friendly** — every row is focusable; `Enter`/`Space` copies the value. `Esc` closes the
   editor, profile menu, then the tray, in that order.
 - **Profiles** — keep separate vaults for Self, family or clients. The rectangular profile
@@ -52,7 +53,7 @@ download-only.
 3. Choose **Load unpacked** and select the `extension/` folder of this repository.
 4. Pin the Infotray icon, or press `Alt + I` on any normal web page.
 
-The extension has no build step: `extension/` is the shippable folder. Version 2.2.1 pins the
+The extension has no build step: `extension/` is the shippable folder. Version 2.2.2 pins the
 extension ID `plhfdejgildalnehgcmpiaoajooedgpc` with the manifest `key` so the Google OAuth
 redirect URI stays stable across installs.
 
@@ -63,7 +64,7 @@ redirect URI stays stable across installs.
 | Open / close tray | `Alt + I`, the toolbar icon, or the right-edge tab |
 | Unlock | Master password → **Unlock** |
 | Add fields | **+ New field** → fill one or more label/value pairs → **Save field** |
-| Fill a form | Drag a row onto a text input or file picker |
+| Fill a form | Drag a row onto a text input or file picker in the top frame or a same-origin iframe |
 | Copy instead of drag | Focus a row, press `Enter` or `Space`, then paste (`Ctrl/Cmd + V`) |
 | Profiles | Rectangular profile control in the header → switch, update, delete, export or import |
 | Update active profile | Avatar menu → **Update profile** (or the pencil on any profile row) |
@@ -95,12 +96,14 @@ after the backend verifies the payment. There is no recurring billing.
 
 ### What can be filled
 
-- Text inputs, textareas and `contenteditable` regions in the page and in same-origin or
-  cross-origin iframes (content script runs in every frame).
+- Text inputs, textareas and `contenteditable` regions in the top frame and in same-origin
+  iframes. Cross-origin iframe fill is disabled for security, so a hostile embedded frame cannot
+  receive a relayed drag payload.
 - File inputs: drag a field that has an attachment; the file is attached to the input. File
-  uploads require Pro.
+  uploads require Pro. Any drag that carries a file asks for site confirmation on that page load.
 - Other control types (select, radio, checkbox, date) are deliberately not auto-filled.
-- The first password/email drop on a site asks for confirmation; approve once per page load.
+- The first password/email drop and any file drop on a site asks for confirmation; approve once per
+  page load.
 
 ## Security model
 
@@ -119,16 +122,26 @@ after the backend verifies the payment. There is no recurring billing.
   can be restored on another device. They are deliberately not device-bound.
 - **Local vault, explicit network actions:** the vault and fill engine make no network requests and
   contain no analytics, sync, telemetry or remote configuration. Network access is limited to
-  account actions the user starts from the account sheet: Google sign-in, plan refresh, referral
-  validation or redemption, Pro checkout and payment status, and bug reports.
+  account actions: Google sign-in, plan refresh (manual and the five-minute status check below),
+  referral validation or redemption, Pro checkout and payment status, and bug reports.
 - **Account and payment metadata:** those explicit actions send the Google identity needed for the
   account (name, email, profile photo), plan and referral state, device identifier, order and
   payment status, and the text the user submits in a bug report. They never send field names,
   values, attachments or vault decryption material.
+- **Plan freshness:** while signed in, the account status refreshes the plan at most once every
+  five minutes through the existing `/api/auth/me` path, so upgrades, downgrades and refunds are
+  reflected within five minutes. If that check is offline or fails, the cached plan is used.
+- **Same-origin iframe fill:** drag-to-fill runs in the top frame and same-origin iframes only.
+  Cross-origin iframe fill is disabled so an embedded hostile frame cannot receive a plaintext drag
+  payload.
+- **Top-frame vault messages:** vault setup, unlock, read, save, lock, export and import requests
+  are accepted only from the top frame of a tab. Iframe content scripts can only relay fill
+  results; they cannot request, export or import vault data.
 - **UI isolation:** the tray lives in a closed shadow root with `all: initial` reset, so host page
   CSS cannot leak in and vault text cannot leak out through the DOM.
 - **Domain locks:** legacy per-field domain locks are still enforced at drag time. Independently,
-  the first credential drop on a new site asks for confirmation; approval lasts until reload.
+  the first credential or file drop on a new site asks for confirmation; approval lasts until
+  reload.
 - **No stored password:** the master password is never written to disk, and no password verifier is
   stored. Unlock succeeds only if AES-GCM authentication of the vault succeeds.
 
@@ -139,7 +152,7 @@ after the backend verifies the payment. There is no recurring billing.
 | `storage` | Encrypted vault, preferences and tray geometry |
 | `identity` | Google sign-in through `chrome.identity.launchWebAuthFlow` |
 | `host_permissions: https://infotrayserver-1.onrender.com/*` | Account, plan, referral, payment and bug-report API calls |
-| Content script on `<all_urls>` | Tray UI and drag-to-fill in every frame |
+| Content script on `<all_urls>` | Tray UI in the top frame; drag-to-fill in the top frame and same-origin iframes |
 
 The extension ships no OAuth client secret. `config.js` contains only public values: the backend
 base URL, the public Google OAuth client ID and the extension version.
@@ -164,6 +177,8 @@ The Google Cloud OAuth client must list the redirect URI above and match the bac
   lives in the extension's IndexedDB.
 - File uploads are Pro-only and each attachment is capped at 2.5 MB; large files are rejected with a
   toast.
+- A vault save or backup import whose serialized payload exceeds 12 MB is rejected with a clear
+  error before encryption; the browser's storage quota still applies.
 - Exports are password-only envelopes, so a backup is useless without the master password and can be
   restored on another device.
 
@@ -183,17 +198,17 @@ those actions; it never sends vault contents. The website is download-only.
 | `extension/config.js` | Public backend URL, Google OAuth client ID and version |
 | `extension/liquid-glass.js` | Vendored liquid-glass refraction engine |
 | `extension/manifest.json` | MV3 manifest, pinned key, icons, permissions, `Alt+I` command |
-| `dist/` | Upload-ready release ZIPs, including `infotray-2.2.1.zip` |
+| `dist/` | Upload-ready release ZIPs, including `infotray-2.2.2.zip` |
 | `store/` | Listing copy and 1280×800 screenshots |
 
 ## Packaging for the store
 
-The 2.2.1 upload bundle is produced from the `extension/` folder so `manifest.json` is at the ZIP
+The 2.2.2 upload bundle is produced from the `extension/` folder so `manifest.json` is at the ZIP
 root:
 
 ```powershell
 $src = "extension"
-$zip = "dist\infotray-2.2.1.zip"
+$zip = "dist\infotray-2.2.2.zip"
 Add-Type -AssemblyName System.IO.Compression
 $files = @("manifest.json","config.js","background.js","content.js","liquid-glass.js",
            "icons/icon16.png","icons/icon48.png","icons/icon128.png")
@@ -205,18 +220,18 @@ foreach ($rel in $files) {
   try { $in.CopyTo($out) } finally { $in.Dispose(); $out.Dispose() }
 }
 $za.Dispose(); $fs.Dispose()
-Get-FileHash .\dist\infotray-2.2.1.zip -Algorithm SHA256
+Get-FileHash .\dist\infotray-2.2.2.zip -Algorithm SHA256
 ```
 
 The archive contains `manifest.json` at its root, as both Chrome Web Store and Edge Add-ons expect.
 
-Current 2.2.1 artifact:
+Current 2.2.2 artifact:
 
 | Value | Result |
 |---|---|
-| File | `dist/infotray-2.2.1.zip` |
-| Exact size | 86,021 bytes |
-| SHA-256 | `B85FACDC7CD0FE0685216E6691CE96F26A26005D7483CAA6CCE7EBBDB1BE7F06` |
+| File | `dist/infotray-2.2.2.zip` |
+| Exact size | 87,668 bytes |
+| SHA-256 | `19FE20F99BEE3B4B1765427CFBC9F2EE4AD7FAC84021F13F57502DFDCC8D04C1` |
 | Entries | 8, including `manifest.json`, `config.js`, `background.js`, `content.js`, `liquid-glass.js` and the three icons |
 
 Release values are also recorded in the root release notes and `docs/VERSION-TRACKING.md`.
@@ -229,11 +244,39 @@ Store checklist:
 - [x] Permissions limited to `storage`, `identity` and the Infotray backend host
 - [x] Encrypted storage, memory-only key, idle auto-lock
 - [x] Device-bound vault key in IndexedDB; portable password-only backups
-- [x] First-credential site confirmation
+- [x] First-credential and file-drop site confirmation
+- [x] Same-origin iframe fill only; cross-origin frames are rejected before fill
+- [x] Vault read/write/export/import actions are top-frame only
+- [x] Five-minute plan refresh TTL with cached-plan fallback
+- [x] 12 MB serialized vault cap enforced before encryption
 - [x] Account, plan, referral, purchase and bug-report actions are explicit and send no vault data
 - [x] Website is download-only
 
 ## Changelog
+
+### Infotray 2.2.2 — 11 December 2026
+
+Security hardening release. No product-surface or plan changes; the vault format, cryptography,
+permissions, host permissions and pinned extension ID are unchanged.
+
+- **Same-origin iframe fill only.** Drag payloads are accepted in the top frame and same-origin
+  iframes. A cross-origin frame ignores `it_drag_start`, `it_frame_drop` and `it_drag_end`, so a
+  hostile embedded frame cannot receive a relayed plaintext field or attachment. The guard sits
+  before any fill call.
+- **File-fill confirmation.** Any drag that carries a file now requires site confirmation, even
+  when the field label does not look like a credential, and file inputs are confirmed explicitly.
+  Approval still lasts only for the current page load.
+- **Top-frame-only vault actions.** `vault_status`, `vault_setup`, `vault_unlock`, `vault_get`,
+  `vault_touch`, `vault_save`, `vault_lock`, `vault_export` and `vault_import` now require the top
+  frame (`sender.frameId === 0`). Iframe content scripts can only relay fill results; they cannot
+  read, save, export or import the vault.
+- **Plan refresh TTL.** `account_status` refreshes a stale plan through `/api/auth/me` at most once
+  every five minutes, coalescing concurrent status calls and backing off on transient failures.
+  The cached plan remains usable offline and a failed refresh does not downgrade it.
+- **12 MB vault cap.** `vault_save` and `vault_import` reject a serialized payload over
+  12 MiB before encryption or key derivation and return `VAULT_TOO_LARGE`; the tray shows a clear
+  error. The browser's storage quota still applies.
+- Rebuilt the release package as `infotray-2.2.2.zip` with `manifest.json` at the ZIP root.
 
 ### Infotray 2.2.1 — 11 December 2026
 
@@ -337,7 +380,9 @@ COPYING THIS EXTENSION'S FUNCTIONALITIES, CODE, DESIGN, AND IDEA ARE STRICTLY RE
 - The local vault is bound to this browser profile. If the extension's IndexedDB (device key) is
   cleared, restore a portable backup; the password alone cannot open the old local blob.
 - Site confirmation is per page load, not a persistent allowlist.
-- Drag-to-fill intentionally supports text and file inputs only.
+- Drag-to-fill intentionally supports text and file inputs only. It runs in the top frame and
+  same-origin iframes; cross-origin iframe forms must be opened directly.
+- A vault save or backup import over 12 MB serialized is rejected, even if the browser has room.
 - An account is optional for the local vault, but plan, referral, purchase and bug-report features
   require the backend. Signing out keeps the local vault intact.
 - The website is download-only and does not host accounts, sign-in, checkout or payments.

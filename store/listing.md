@@ -33,6 +33,11 @@ BUILT FOR PRIVACY
 • Encryption key lives in memory only and is cleared on lock
 • Auto-locks after 5 minutes of inactivity
 • The vault and fill engine make no network requests
+• Drag-to-fill runs in the top frame and same-origin iframes only
+• Any drag that carries a file asks for site confirmation
+• Vault setup, unlock, read, save, export and import are top-frame only
+• Plan status refreshes at most once every five minutes and falls back to the cached plan
+• Vault saves and backup imports over 12 MB are rejected before encryption
 • Account actions run only when you start them
 • No analytics or telemetry in the extension; no remote code
 
@@ -83,7 +88,9 @@ English
   payment and bug-report API calls the user explicitly starts. Vault data is never included.
 - Content script on all sites — Renders the tray on the current page and fills the field you drop
   a value onto. It reads only the target field at drop time; it does not collect page content or
-  browsing history. Credential drops ask for site confirmation first.
+  browsing history. Credential and file drops ask for site confirmation first. Cross-origin iframe
+  fill is disabled, and vault setup, unlock, read, save, lock, export and import requests are
+  accepted only from the tab's top frame.
 
 ## Privacy practices
 
@@ -112,4 +119,4 @@ contain no personal data.
 
 ## Version
 
-Infotray 2.2.1 — see `extension/manifest.json`.
+Infotray 2.2.2 — see `extension/manifest.json`.

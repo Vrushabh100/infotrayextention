@@ -1,6 +1,6 @@
 # Infotray — Privacy Policy
 
-Last updated: 11 December 2026 · Applies to Infotray 2.2.1
+Last updated: 11 December 2026 · Applies to Infotray 2.2.2
 
 Infotray is an encrypted identity vault for desktop Chrome and Edge. Vault fields and files stay
 local and encrypted. An optional Google account adds plan, referral, purchase and bug-report
@@ -12,10 +12,18 @@ what those optional actions send, and what never leaves the device.
 - Field names, values, attachments and the encrypted vault stay on your device.
 - The vault and fill engine make no network requests and contain no analytics, sync or remote
   configuration.
-- Network access is limited to account actions you start from the extension: Google sign-in, plan
-  refresh, referral validation or redemption, Pro checkout and payment status, and bug reports.
+- Network access is limited to account actions: Google sign-in, plan refresh (manual, plus an
+  automatic status check at most once every five minutes while signed in), referral validation or
+  redemption, Pro checkout and payment status, and bug reports.
 - Those actions send account, plan, referral, payment and bug-report metadata. They never send
   vault contents, field values, attachments or decryption material.
+- Drag-to-fill runs in the top frame and same-origin iframes only. Cross-origin iframe fill is
+  disabled for security, and a drag that carries a file asks for site confirmation before the
+  attachment is written to the input.
+- Vault setup, unlock, read, save, lock, export and import messages are accepted only from the tab's
+  top frame; an embedded frame cannot request, export or import the vault.
+- A vault save or backup import whose serialized payload exceeds 12 MB is rejected before
+  encryption, so oversized data is not written to local storage.
 - The master password is never stored or transmitted.
 - The vault is encrypted with AES-GCM 256 and only decrypted in memory while unlocked.
 - The website at `https://infotray.aiplex.app` is download-only: it has no account, sign-in,
@@ -36,7 +44,8 @@ It also stores small preferences in `chrome.storage.local`: the active profile i
 choice, tray geometry, a random extension device id, local usage counters, and the encrypted
 account session. The account session is stored under `infotray_auth_enc_v1`, is sealed with the
 same non-extractable device key as the vault, and is separate from the vault: it cannot decrypt
-vault contents and the vault cannot be used as a session.
+vault contents and the vault cannot be used as a session. The session also records when the plan
+was last checked; it is encrypted with the same device key.
 
 A non-extractable AES-GCM **device key** is stored in the extension's IndexedDB and used to seal the
 stored vault and account session. The key cannot be exported by page scripts; it stays in this
@@ -44,7 +53,8 @@ browser profile.
 
 ## What the optional account sends
 
-The account is optional. These requests happen only when you start the action:
+The account is optional. These requests happen only when you start the action, except for the
+periodic plan check described below:
 
 | Action | What is sent | Where it goes |
 |---|---|---|
@@ -54,6 +64,11 @@ The account is optional. These requests happen only when you start the action:
 | Buy Pro | Bearer session token, plan id (`pro`), device id | Infotray backend and the payment provider's hosted checkout |
 | Payment status | Bearer session token, order id | Infotray backend |
 | Bug report | Your description, extension version, browser platform, device id, Bearer session token | Infotray backend |
+
+While you are signed in, the extension re-checks plan status at most once every five minutes using
+the same plan-refresh request (`/api/auth/me`). It sends only the Bearer session token and device
+id, keeps the returned plan cached, and falls back to the cached plan when the check fails or the
+device is offline. This keeps plan limits current after an upgrade, downgrade or refund.
 
 The backend stores the Google account identity needed for sign-in (Google id, email, verified
 status, name, profile photo), a derived username, plan and referral state, payment order and status,
@@ -91,6 +106,10 @@ out clears it. It is not a website cookie and cannot unlock the vault.
   plan, referral, payment and bug-report API calls described above.
 - **Content script on all sites** — required to show the tray and to fill fields on the page you are
   visiting. The script only reads the field you drop a value onto and does not collect page data.
+  Drag-to-fill runs in the top frame and same-origin iframes only; cross-origin iframe fill is
+  disabled. A drag that carries a file asks for site confirmation before attaching it. Vault
+  setup, unlock, read, save, lock, export and import messages are accepted only from the top frame,
+  so an embedded frame cannot request or export the vault.
 
 The extension ships no OAuth client secret. Its public Google OAuth client ID, backend URL and
 version live in `config.js`. The pinned extension ID

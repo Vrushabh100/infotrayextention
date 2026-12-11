@@ -12,7 +12,7 @@ workaround.
 ## Project rules
 
 - Follow `AGENTS.md`.
-- Infotray 2.2.1 is extension-first. Vault fields, values, files and decryption material stay
+- Infotray 2.2.2 is extension-first. Vault fields, values, files and decryption material stay
   local and encrypted; the vault and fill engine make no network requests.
 - Keep `storage`, `identity` and the host permission
   `https://infotrayserver-1.onrender.com/*` in `extension/manifest.json`, plus the all-sites
@@ -27,7 +27,7 @@ workaround.
   behavior is untouched.
 - Free is 2 profiles, 10 saved fields (2 while signed out), 50 drags and no file uploads. Pro is
   a one-time ₹499 lifetime purchase with unlimited usage and file uploads up to 2.5 MB each.
-- Keep version 2.2.1 consistent across the manifest, documentation, store listing and ZIP.
+- Keep version 2.2.2 consistent across the manifest, documentation, store listing and ZIP.
 - Do not change vault cryptography, storage format, attachment handling, drag-to-fill, or the
   profile data model unless the owner explicitly requests it.
 - Do not add the proprietary notice to extension UI screens or store listing text.

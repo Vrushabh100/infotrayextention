@@ -34,6 +34,10 @@ const AUTH_FLOW_KEY = 'infotray_auth_flow_v1';
 const API_TIMEOUT_MS = 20000;
 const LOGOUT_TIMEOUT_MS = 5000;
 const AUTH_ERROR_CODES = new Set(['AUTH_REQUIRED', 'INVALID_TOKEN', 'TOKEN_REVOKED']);
+const PLAN_REFRESH_TTL_MS = 5 * 60 * 1000;
+/* SECURITY GUARD (L5): reject oversized serialized vault payloads before any
+ * encryption or key derivation work. Browser storage quotas still apply. */
+const MAX_VAULT_JSON_BYTES = 12 * 1024 * 1024;
 
 const INFOTRAY_CONFIG = self.INFOTRAY_CONFIG || {};
 const API_BASE = typeof INFOTRAY_CONFIG.API_BASE === 'string'
@@ -366,6 +370,24 @@ function emptyVault() {
     };
 }
 
+function serializedByteSize(value) {
+    if (value == null) return 0;
+    try {
+        const json = JSON.stringify(value);
+        return typeof json === 'string' ? textEncoder.encode(json).length : Infinity;
+    } catch (_) {
+        return Infinity;
+    }
+}
+
+function vaultTooLarge() {
+    return {
+        error: 'VAULT_TOO_LARGE',
+        code: 'VAULT_TOO_LARGE',
+        message: 'Vault data exceeds the 12 MB limit.'
+    };
+}
+
 /* ------------------------------------------------------------------ */
 /* account auth + API                                                  */
 /* ------------------------------------------------------------------ */
@@ -380,7 +402,19 @@ function emptyVault() {
  * the extension; it cannot be kept secret there and must stay server-side.
  */
 
+/* SECURITY GUARD (M1): every vault read/mutate action must stay in this set.
+ * An iframe may only use it_relay / it_relay_to_top for same-origin fill
+ * results; it must never be able to request, export or import the vault. */
 const TOP_FRAME_ONLY = new Set([
+    'vault_status',
+    'vault_setup',
+    'vault_unlock',
+    'vault_get',
+    'vault_touch',
+    'vault_save',
+    'vault_lock',
+    'vault_export',
+    'vault_import',
     'account_status',
     'account_login_google',
     'account_validate_referral',
@@ -397,6 +431,8 @@ const TOP_FRAME_ONLY = new Set([
 let deviceIdCache = null;
 let authSessionCache = null;
 let authSessionReady = false;
+let planRefreshPromise = null;
+let planRefreshRetryAt = 0;
 let usageWriteChain = Promise.resolve();
 
 function safeMessage(value, fallback) {
@@ -429,6 +465,7 @@ function normalizeAuthSession(value) {
         expiresAt,
         user: value.user && typeof value.user === 'object' ? value.user : null,
         plan: value.plan === undefined ? null : value.plan,
+        planCheckedAt: toEpochMs(value.planCheckedAt) || 0,
         savedAt: Number(value.savedAt) || Date.now()
     };
 }
@@ -696,6 +733,7 @@ async function refreshAuthSession() {
         ...session,
         user: data.user && typeof data.user === 'object' ? data.user : session.user,
         plan: data.plan !== undefined ? data.plan : session.plan,
+        planCheckedAt: Date.now(),
         savedAt: Date.now()
     };
 
@@ -831,6 +869,7 @@ async function loginWithGoogle(referralCode) {
         expiresAt,
         user: data.user && typeof data.user === 'object' ? data.user : null,
         plan: data.plan === undefined ? null : data.plan,
+        planCheckedAt: Date.now(),
         savedAt: Date.now()
     };
 
@@ -1080,14 +1119,15 @@ async function handleMessage(request, sender) {
         }
 
         case 'vault_save': {
+            const vault = request.vault;
+            if (!vault || typeof vault !== 'object') return { error: 'BAD_VAULT' };
+            if (serializedByteSize(vault) > MAX_VAULT_JSON_BYTES) return vaultTooLarge();
+
             const raw = await readStoredRaw();
             if (!raw) return { error: 'NOT_INITIALIZED' };
 
             const key = await getUnlockedKey();
             if (!key) return { error: 'LOCKED' };
-
-            const vault = request.vault;
-            if (!vault || typeof vault !== 'object') return { error: 'BAD_VAULT' };
 
             const resolved = await resolveStoredInner(raw);
             if (!resolved.inner) {
@@ -1148,6 +1188,9 @@ async function handleMessage(request, sender) {
 
         case 'vault_import': {
             const backup = request.backup;
+            if (serializedByteSize(backup) > MAX_VAULT_JSON_BYTES) return vaultTooLarge();
+            if (!backup || typeof backup !== 'object') return { error: 'BAD_BACKUP' };
+
             const candidate = backup && backup.blob ? backup.blob : backup;
             const blob = readBlob(candidate);
             if (!blob) return { error: 'BAD_BACKUP' };
@@ -1175,6 +1218,46 @@ async function handleMessage(request, sender) {
 
         case 'account_status': {
             const session = await loadAuthSession();
+
+            if (session) {
+                const now = Date.now();
+                const planCheckedAt = Number(session.planCheckedAt) || 0;
+                if (now - planCheckedAt > PLAN_REFRESH_TTL_MS && now >= planRefreshRetryAt) {
+                    /* Coalesce concurrent status calls from multiple tabs so a
+                     * stale plan triggers one refresh, not a request storm. */
+                    if (!planRefreshPromise) {
+                        planRefreshPromise = refreshAuthSession().finally(() => {
+                            planRefreshPromise = null;
+                        });
+                    }
+                    let refreshed = null;
+                    try {
+                        refreshed = await planRefreshPromise;
+                    } catch (_) {
+                        refreshed = null;
+                    }
+                    if (refreshed && refreshed.ok) {
+                        /* refreshAuthSession updates planCheckedAt in the
+                         * encrypted session, so this branch cannot recurse. */
+                        planRefreshRetryAt = 0;
+                        return {
+                            ok: true,
+                            signedIn: true,
+                            user: refreshed.user,
+                            plan: refreshed.plan
+                        };
+                    }
+                    if (refreshed && refreshed.signedOut) {
+                        planRefreshRetryAt = 0;
+                        return { ok: true, signedIn: false, user: null, plan: null };
+                    }
+                    /* Offline or transient failure: use the cached plan and
+                     * back off so a one-minute status poll does not retry the
+                     * network on every tick. */
+                    planRefreshRetryAt = Date.now() + PLAN_REFRESH_TTL_MS;
+                }
+            }
+
             return {
                 ok: true,
                 signedIn: !!session,

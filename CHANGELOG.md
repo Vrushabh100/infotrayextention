@@ -2,6 +2,25 @@
 
 All notable changes to Infotray. The extension version is the manifest version.
 
+## Infotray 2.2.2 — 11 December 2026
+
+Security hardening release. The vault format, cryptography, permissions, host permissions and
+pinned extension ID are unchanged.
+
+- Same-origin iframe fill only: cross-origin frames now ignore `it_drag_start`, `it_frame_drop`
+  and `it_drag_end`, so a hostile embedded frame cannot receive a relayed plaintext field.
+- Any drag that carries a file now requires site confirmation, even when the label does not look
+  like a credential; file input targets are confirmed explicitly.
+- Vault actions (`vault_status`, `vault_setup`, `vault_unlock`, `vault_get`, `vault_touch`,
+  `vault_save`, `vault_lock`, `vault_export`, `vault_import`) are top-frame only. Iframes can only
+  relay fill results; they cannot read, save, export or import the vault.
+- `account_status` refreshes a stale plan at most once every five minutes through
+  `/api/auth/me`, coalesces concurrent refreshes, backs off after a failed check and keeps the
+  cached plan when offline.
+- `vault_save` and `vault_import` reject a serialized payload over 12 MB before encryption or key
+  derivation with `VAULT_TOO_LARGE`.
+- Rebuilt the release package as `infotray-2.2.2.zip` with `manifest.json` at the ZIP root.
+
 ## Infotray 2.2.1 — 11 December 2026
 
 - Header/UI refresh only. The profile control is now a separate rectangular button in the header,

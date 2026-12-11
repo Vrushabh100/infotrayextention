@@ -23,13 +23,18 @@
     }
     disableGlassPageWorker();
 
-    const IS_TOP = (() => {
+    /* SECURITY GUARD (C1): drag payloads may only be used in the top frame
+     * and in same-origin iframes. Cross-origin frames must never fill a field
+     * from a relayed drag payload. Keep this gate before any fill call. */
+    const IS_TOP = window === window.top;
+    let SAME_ORIGIN_TOP = IS_TOP;
+    if (!IS_TOP) {
         try {
-            return window.top === window;
+            SAME_ORIGIN_TOP = Boolean(window.top.document);
         } catch (_) {
-            return false;
+            SAME_ORIGIN_TOP = false;
         }
-    })();
+    }
 
     const AUTO_LOCK_MS = 5 * 60 * 1000;
     const DRAG_THRESHOLD = 6;
@@ -895,10 +900,16 @@
         }
 
         if (message.action === 'it_drag_start') {
+            if (!SAME_ORIGIN_TOP) return;
             agent.onDragStart(message.session);
         } else if (message.action === 'it_frame_drop') {
+            /* SECURITY GUARD (C1): a cross-origin iframe must ignore the
+             * relayed drag payload instead of filling at (0,0) or elsewhere.
+             * Removing this check reopens the cross-frame vault payload leak. */
+            if (!IS_TOP && !SAME_ORIGIN_TOP) return;
             agent.onDrop(message);
         } else if (message.action === 'it_drag_end') {
+            if (!SAME_ORIGIN_TOP) return;
             agent.onDragEnd(message.session);
         }
     });
@@ -3606,6 +3617,10 @@
                     showToast('Vault locked. Unlock to save changes.', 'error');
                     return false;
                 }
+                if (response && response.error === 'VAULT_TOO_LARGE') {
+                    showToast('This vault is too large to save (12 MB limit).', 'error');
+                    return false;
+                }
                 showToast('Could not save the vault.', 'error');
                 return false;
             } catch (_) {
@@ -5036,6 +5051,9 @@
 
         function isSensitivePayload(payload) {
             if (!payload) return false;
+            /* SECURITY: any drag that carries a file needs site confirmation,
+             * even when its label does not look like a credential. */
+            if (payload.kind === 'file' || payload.file) return true;
             if (payload.kind === 'password' || payload.kind === 'email') return true;
             return /pass|login|email|user/i.test(String(payload.label || ''));
         }
@@ -5048,8 +5066,8 @@
             }
         }
 
-        async function confirmSensitiveDrop(payload) {
-            if (!isSensitivePayload(payload)) return true;
+        async function confirmSensitiveDrop(payload, fileTarget) {
+            if (!fileTarget && !isSensitivePayload(payload)) return true;
 
             const host = currentHost();
             if (!host) return true;
@@ -5058,11 +5076,14 @@
 
             dropPromptOpen = true;
             try {
-                /* First credential drop on a site in this page load asks for
-                 * consent, so a malicious/typo'd page cannot silently receive
-                 * a password. Approval lasts until the page is reloaded. */
+                /* First credential or file drop on a site in this page load
+                 * asks for consent, so a malicious/typo'd page cannot silently
+                 * receive a password or attachment. Approval lasts until the
+                 * page is reloaded. */
+                const isFileDrop = !!fileTarget || payload.kind === 'file' || !!payload.file;
                 const ok = await askConfirm(
-                    'Fill this credential on "' + host + '"? Only continue if you trust this site.',
+                    (isFileDrop ? 'Attach this file on "' : 'Fill this credential on "') +
+                        host + '"? Only continue if you trust this site.',
                     'Fill on this site'
                 );
                 if (ok) approvedDropHosts.add(host);
@@ -5176,7 +5197,12 @@
 
                 agent.updatePosition(upEvent.clientX, upEvent.clientY);
 
-                if (!(await confirmSensitiveDrop(dragPayload))) {
+                const dropTarget = findFillableAt(upEvent.clientX, upEvent.clientY);
+                const isFileTarget = !!(dropTarget
+                    && dropTarget.tagName
+                    && dropTarget.tagName.toLowerCase() === 'input'
+                    && String(dropTarget.type).toLowerCase() === 'file');
+                if (!(await confirmSensitiveDrop(dragPayload, isFileTarget))) {
                     agent.onDragEnd(session);
                     send({
                         action: 'it_relay',
@@ -5352,6 +5378,8 @@
                         showToast('Wrong password for this backup.', 'error');
                     } else if (response && response.error === 'BAD_BACKUP') {
                         showToast('That backup file is not valid.', 'error');
+                    } else if (response && response.error === 'VAULT_TOO_LARGE') {
+                        showToast('That backup is too large to import (12 MB limit).', 'error');
                     } else {
                         showToast('Could not import the backup.', 'error');
                     }
@@ -5394,6 +5422,9 @@
             attachmentMb: 2.5
         };
         const ACCOUNT_PAYMENT_POLL_MS = 4000;
+        /* Ask the background for status regularly; its five-minute TTL decides
+         * when an actual plan refresh request is made. */
+        const ACCOUNT_STATUS_POLL_MS = 60 * 1000;
 
         let accountState = { loading: true, signedIn: false, user: null, plan: null };
         let usageState = { drags: 0 };
@@ -6937,6 +6968,13 @@
                 applyTheme();
             }
         }, 2500);
+
+        setInterval(() => {
+            if (!accountSignedIn()) return;
+            /* Do not re-render an open account sheet while the user is typing. */
+            if (accountSheetOpen) return;
+            void accountRefreshStatus();
+        }, ACCOUNT_STATUS_POLL_MS);
 
         (async () => {
             try {

@@ -6,9 +6,11 @@ node_modules/
 *.local.*
 .DS_Store
 Thumbs.db
+client_secret_*.json
 
 # Archives: keep release builds only
 *.zip
 !dist/infotray-2.1.3.zip
 !dist/infotray-2.2.0.zip
 !dist/infotray-2.2.1.zip
+!dist/infotray-2.2.2.zip

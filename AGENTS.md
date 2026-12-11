@@ -24,7 +24,7 @@ functionally equivalent product, or derivative work.
 
 ## Product constraints
 
-- Infotray 2.2.1 is extension-first. Vault fields, values, attachments and all decryption
+- Infotray 2.2.2 is extension-first. Vault fields, values, attachments and all decryption
   material stay local and encrypted. The vault and fill engine make no network requests.
 - The manifest declares `storage` and `identity`, plus the host permission
   `https://infotrayserver-1.onrender.com/*`; the all-sites content script renders the tray and
@@ -44,7 +44,7 @@ functionally equivalent product, or derivative work.
   its backend.
 - Pinco Infotray is a top-level product section in the external Pinco admin console, separate
   from KeyPress. KeyPress behavior is untouched by Infotray releases.
-- The current release is version **2.2.1**. Keep `extension/manifest.json`, both extension
+- The current release is version **2.2.2**. Keep `extension/manifest.json`, both extension
   copies, the store listing and the release ZIP consistent.
 - Do not change the vault cryptography, storage format, attachment handling, drag-to-fill
   behavior, or profile data model unless the owner explicitly requests the change.
@@ -63,9 +63,9 @@ functionally equivalent product, or derivative work.
 - `extension/config.js` — public backend URL, public Google OAuth client ID and version. No
   secrets belong here.
 - `extension/liquid-glass.js` — vendored glass rendering engine; do not modify.
-- `extension/manifest.json` — MV3 manifest, version 2.2.1, pinned key, permissions, icons,
+- `extension/manifest.json` — MV3 manifest, version 2.2.2, pinned key, permissions, icons,
   `Alt+I` command.
-- `store/` — screenshots and 2.2.1 listing copy.
+- `store/` — screenshots and 2.2.2 listing copy.
 - `dist/` — release ZIPs. `manifest.json` must be at the ZIP root.
 - `PRIVACY.md`, `README.md`, `CHANGELOG.md`, `LICENSE`, `NOTICE.md`.
 

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Infotray",
-  "version": "2.2.1",
+  "version": "2.2.2",
   "description": "Encrypted identity vault with secure in-page autofill.",
   "minimum_chrome_version": "102",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA9ock0nyJmyUxT5I+xxX4Qosnups7LuVdQdYPSMyl0OhqG25McWYOe7/OXJ1rNy6jaod0js7l5BXhIdwlEj3VGRiK/oP92MZqmd+jtsAJHZCjGaT8QSsCi0lCw5OGSCx3J3FMAj2te2W1xhldlxKpt84qcY/XD1z7kNYeS5ynNzMm3lVT1QfcSOBL8Fb+I1lpF5KWhKGz6ZLcr2NFay0RQgoHuFNBSTXsmK/Zww4qrKS8eZ+B7YNyOhTYq2wc32KsiWplp3f5KfsYJfv7U5uI6DUvtCdL3vzii2lX/hlj48EPTdtdVjijZ0j1yp8Cewp63Rqw1qchuaokMod/sSJlAwIDAQAB",
