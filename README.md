@@ -1,4 +1,4 @@
-# Infotray 2.2.3
+# Infotray 2.2.4
 
 Encrypted identity vault with secure in-page autofill. A floating glass tray that stays out of
 the way until you need it: open it with `Alt + I` (or the toolbar button), then drag a saved field
@@ -6,10 +6,13 @@ straight onto any form input.
 
 ![Infotray](store/screenshot-light-1280x800.png)
 
-Infotray 2.2.3 is an extension-first release focused on the tray interface and local security
-settings. The vault, field values and files stay on the device. An optional Google account adds
-plan, referral, purchase and bug-report features; those actions contact the Infotray backend
-explicitly and never receive vault contents. The website is download-only.
+Infotray 2.2.4 is an interface and settings-portability release on the 2.2.3 baseline. Profiles
+open in an in-tray sheet, the account sheet has a permanent Sign in or Sign out footer with plan
+actions, the Pro ring is a static glow, and Settings data can export and import encrypted vault
+fields as well as local preferences. Fills confirm with a liquid-glass border instead of a green
+tick. The vault, field values and files stay on the device. An optional Google account adds plan,
+referral, purchase and bug-report features; those actions contact the Infotray backend explicitly
+and never receive vault contents. The website is download-only.
 
 ## Highlights
 
@@ -30,21 +33,29 @@ explicitly and never receive vault contents. The website is download-only.
   Account > Site approvals can switch to **Auto-trust** (no prompt) or **Never ask** (block
   sensitive and file drops on unapproved sites).
 - **Keyboard friendly** — every row is focusable; `Enter`/`Space` copies the value. `Esc` closes the
-  editor, profile menu, then the tray, in that order.
+  editor, profiles sheet, then the tray, in that order.
 - **Profiles** — keep separate vaults for Self, family or clients. The compact profile icon in the
-  header opens a menu to switch, update, delete, export or import a profile.
-- **Plan state** — the circular account button keeps the animated rainbow ring for Pro. Free and
-  guest states stay neutral, and the plan is announced in the tooltip and accessible label.
+  header opens the profiles sheet inside the tray; switch, update, delete, export or import without
+  leaving the tray.
+- **Plan state** — the circular account button carries a static Pro glow (no animation). Free and
+  guest states have no glow, and the plan is announced in the tooltip and accessible label.
+- **Account footer** — the account sheet keeps Sign in or Sign out visible beside the plan actions
+  on the home and settings views.
 - **Categories and recency** — most-used fields first, then A–Z; previously pinned fields stay on
   top. Categories stay one tap away as pills.
 - **Multi-field editor** — each **Add field** row saves its own label + value, so one trip through
   the editor can add several fields at once.
-- **Encrypted backup** — export a single profile as an encrypted backup from its menu row, and
+- **Encrypted backup** — export a single profile as an encrypted backup from its sheet row, and
   import it into any profile. Profile backups are AES-GCM sealed with their own password. Older
   whole-vault backups can still be imported from the lock screen.
+- **Settings + fields export** — Settings data exports and imports appearance, auto-lock, site
+  approvals and categories; unlocking the vault includes the encrypted fields, and the master
+  password is required to import or restore them.
 - **Optional account** — the account sheet supports Google sign-in, plan and usage display,
   referral codes, the one-time Pro purchase and bug reports. These actions run only when started
   by the user.
+- **Liquid-glass fill** — a successful fill draws a short-lived glass border around the target
+  field. There is no green tick or checkmark.
 - **Light / dark / auto** — follows the OS theme unless you pick one; the choice is remembered.
 - **Undo and auto-lock** — undo the last add, edit or delete; the vault locks itself after
   10 minutes of inactivity by default. Account > Security sets the timeout from 1 to 120 minutes
@@ -57,7 +68,7 @@ explicitly and never receive vault contents. The website is download-only.
 3. Choose **Load unpacked** and select the `extension/` folder of this repository.
 4. Pin the Infotray icon, or press `Alt + I` on any normal web page.
 
-The extension has no build step: `extension/` is the shippable folder. Version 2.2.3 pins the
+The extension has no build step: `extension/` is the shippable folder. Version 2.2.4 pins the
 extension ID `plhfdejgildalnehgcmpiaoajooedgpc` with the manifest `key` so the Google OAuth
 redirect URI stays stable across installs.
 
@@ -70,13 +81,14 @@ redirect URI stays stable across installs.
 | Add fields | **+ New field** → fill one or more label/value pairs → **Save field** |
 | Fill a form | Drag a row onto a text input, or onto a visible upload control whose hidden/associated file input should receive the attachment |
 | Copy instead of drag | Focus a row, press `Enter` or `Space`, then paste (`Ctrl/Cmd + V`) |
-| Profiles | Compact profile icon in the header → switch, update, delete, export or import |
-| Update active profile | Avatar menu → **Update profile** (or the pencil on any profile row) |
-| Add a profile | Avatar menu → **+ Add profile** |
-| Back up one profile | Avatar menu → download icon on that profile's row |
-| Restore a profile | Avatar menu → upload icon on the target profile's row |
+| Profiles | Compact profile icon in the header → profiles sheet → switch, update, delete, export or import |
+| Update active profile | Profiles sheet → **Update profile** (or the pencil on any profile row) |
+| Add a profile | Profiles sheet → **+ Add profile** |
+| Back up one profile | Profiles sheet → download icon on that profile's row |
+| Restore a profile | Profiles sheet → upload icon on the target profile's row |
 | Whole-vault import | On the lock screen → **Import backup** |
-| Account, plan and support | Compact account button in the header opens the in-tray account sheet |
+| Settings + fields | Account > Settings data → **Export settings + fields** / **Import settings + fields** |
+| Account, plan and support | Compact account button in the header opens the in-tray account sheet; the footer holds Sign in/Sign out and the plan actions |
 | Auto-lock | Account > Security (signed in) or Local settings (signed out) |
 | Site approvals | Account > Site approvals (signed in) or Local settings (signed out) |
 | Lock now | Padlock icon in the tray header |
@@ -208,17 +220,17 @@ those actions; it never sends vault contents. The website is download-only.
 | `extension/config.js` | Public backend URL, Google OAuth client ID and version |
 | `extension/liquid-glass.js` | Vendored liquid-glass refraction engine |
 | `extension/manifest.json` | MV3 manifest, pinned key, icons, permissions, `Alt+I` command |
-| `dist/` | Upload-ready release ZIPs, including `infotray-2.2.3.zip` |
+| `dist/` | Upload-ready release ZIPs, including `infotray-2.2.4.zip` |
 | `store/` | Listing copy and 1280×800 screenshots |
 
 ## Packaging for the store
 
-The 2.2.3 upload bundle is produced from the `extension/` folder so `manifest.json` is at the ZIP
+The 2.2.4 upload bundle is produced from the `extension/` folder so `manifest.json` is at the ZIP
 root:
 
 ```powershell
 $src = "extension"
-$zip = "dist\infotray-2.2.3.zip"
+$zip = "dist\infotray-2.2.4.zip"
 Add-Type -AssemblyName System.IO.Compression
 $files = @("manifest.json","config.js","background.js","content.js","liquid-glass.js",
            "icons/icon16.png","icons/icon48.png","icons/icon128.png")
@@ -230,18 +242,18 @@ foreach ($rel in $files) {
   try { $in.CopyTo($out) } finally { $in.Dispose(); $out.Dispose() }
 }
 $za.Dispose(); $fs.Dispose()
-Get-FileHash .\dist\infotray-2.2.3.zip -Algorithm SHA256
+Get-FileHash .\dist\infotray-2.2.4.zip -Algorithm SHA256
 ```
 
 The archive contains `manifest.json` at its root, as both Chrome Web Store and Edge Add-ons expect.
 
-Current 2.2.3 artifact:
+Current 2.2.4 artifact:
 
 | Value | Result |
 |---|---|
-| File | `dist/infotray-2.2.3.zip` |
-| Exact size | 91,774 bytes |
-| SHA-256 | `82B731BAF525E995A79B722AA8304EFFA05FB642C47E57AAF3C22B033AB079E7` |
+| File | `dist/infotray-2.2.4.zip` |
+| Exact size | 94,933 bytes |
+| SHA-256 | `D14AC59CA481FEA3B89853F8E510A0A9AB08F84A7F332E819FA103E551E78B3C` |
 | Entries | 8, including `manifest.json`, `config.js`, `background.js`, `content.js`, `liquid-glass.js` and the three icons |
 
 Release values are also recorded in the root release notes and `docs/VERSION-TRACKING.md`.
@@ -264,6 +276,30 @@ Store checklist:
 - [x] Website is download-only
 
 ## Changelog
+
+### Infotray 2.2.4 — 15 December 2026
+
+Interface and settings-portability release. The vault format, cryptography, permissions, host
+permissions, network behavior and pinned extension ID are unchanged.
+
+- **Account and header redesign.** The account sheet keeps a permanent footer with **Sign in** or
+  **Sign out** beside the current plan actions. Profile management opens in a sheet layered inside
+  the tray, above the vault list, so switch, update, delete, export and import no longer leave the
+  tray. Rows use explicit hover and selected states.
+- **Static Pro glow.** The circular account button shows a static rainbow glow for Pro only. There
+  is no animation; Free and guest states have no glow.
+- **Settings data with encrypted fields.** Account > Settings data exports and imports appearance,
+  auto-lock, site approvals and categories. When the vault is unlocked, the export also includes an
+  encrypted vault payload, and the master password is required to include or restore those fields.
+  Import can apply settings only or replace the local vault with the encrypted fields in the file.
+- **Liquid-glass fill confirmation.** A successful fill draws a short-lived liquid-glass border
+  around the target field. The old green tick/checkmark is removed.
+- **Preserved from 2.2.3.** Ask every time / Auto-trust / Never ask site approvals, the 10-minute
+  default auto-lock configurable from 1–120 minutes or off, and the hidden/associated file-input
+  drop fix (including empty-MIME files).
+- **Preserved security baseline.** Same-origin iframe-only fill, top-frame-only vault actions,
+  five-minute plan refresh with cached fallback, and the 12 MB serialized vault cap.
+- Rebuilt the release package as `infotray-2.2.4.zip` with `manifest.json` at the ZIP root.
 
 ### Infotray 2.2.3 — 14 December 2026
 

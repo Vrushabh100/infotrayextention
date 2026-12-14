@@ -1,6 +1,6 @@
 # Infotray — Privacy Policy
 
-Last updated: 14 December 2026 · Applies to Infotray 2.2.3
+Last updated: 15 December 2026 · Applies to Infotray 2.2.4
 
 Infotray is an encrypted identity vault for desktop Chrome and Edge. Vault fields and files stay
 local and encrypted. An optional Google account adds plan, referral, purchase and bug-report
@@ -23,6 +23,13 @@ what those optional actions send, and what never leaves the device.
 - Sensitive and file drops follow the Site approvals setting: Ask every time (default), Auto-trust
   or Never ask. Auto-trust approves the current site for the page load without a prompt; Never ask
   blocks sensitive and file drops on unapproved sites.
+- Profiles open in an in-tray sheet above the vault list; profile names and the active profile stay
+  inside the extension.
+- A successful fill is confirmed with a short-lived liquid-glass border around the filled field; no
+  tick or checkmark is drawn.
+- Settings can be exported and imported with or without the encrypted vault fields. The export
+  includes fields when the vault is unlocked; importing or restoring them requires the master
+  password, and the exported fields stay AES-GCM sealed.
 - Vault setup, unlock, read, save, lock, export and import messages are accepted only from the tab's
   top frame; an embedded frame cannot request, export or import the vault.
 - A vault save or backup import whose serialized payload exceeds 12 MB is rejected before
@@ -45,11 +52,12 @@ the encrypted vault blob:
 
 It also stores small preferences in `chrome.storage.local`: the active profile id, your theme
 choice, the auto-lock on/off state and timeout, the site-approval mode, tray geometry, a random
-extension device id, local usage counters, and the encrypted account session. The account session is
-stored under `infotray_auth_enc_v1`, is sealed with the same non-extractable device key as the vault,
-and is separate from the vault: it cannot decrypt vault contents and the vault cannot be used as a
-session. The session also records when the plan was last checked; it is encrypted with the same
-device key.
+extension device id, local usage counters, and the encrypted account session. Profiles are shown in
+an in-tray sheet; profile names and the active profile id never leave the extension. The account
+session is stored under `infotray_auth_enc_v1`, is sealed with the same non-extractable device key as
+the vault, and is separate from the vault: it cannot decrypt vault contents and the vault cannot be
+used as a session. The session also records when the plan was last checked; it is encrypted with the
+same device key.
 
 A non-extractable AES-GCM **device key** is stored in the extension's IndexedDB and used to seal the
 stored vault and account session. The key cannot be exported by page scripts; it stays in this
@@ -81,7 +89,8 @@ payment provider; the extension never receives card or payment credentials. Thes
 include vault field names, field values, attachments or decryption material.
 
 The backend session token (JWT) is stored locally inside the extension in encrypted form. Signing
-out clears it. It is not a website cookie and cannot unlock the vault.
+out clears it. It is not a website cookie and cannot unlock the vault. The account sheet shows Sign
+in or Sign out in its footer, and the Pro account ring is a static glow with no animation.
 
 ## What is not stored or sent
 
@@ -137,15 +146,17 @@ its own analytics; those tags do not run in the extension.
 ## Your control
 
 - Delete any field, profile or attachment at any time from the tray.
-- Export a profile as a password-protected encrypted backup, or delete the extension to remove all
-  of its local data. Exports are deliberately portable (not device-bound).
+- Export an encrypted profile backup, or an Account > Settings data export with encrypted fields
+  (master password required), or delete the extension to remove all of its local data. Exports are
+  deliberately portable (not device-bound).
 - Sign out at any time to clear the encrypted account session from the extension.
 - Lock the vault at any time; the key is erased from memory immediately.
 - Choose a 1–120 minute auto-lock timeout, or turn auto-lock off, in Account > Security. The header
   lock icon always locks the vault immediately.
 - Choose Ask every time, Auto-trust or Never ask under Account > Site approvals.
-- Export and import local settings (theme, auto-lock, site approvals and categories) without
-  exporting vault contents.
+- Export and import local settings (theme, auto-lock, site approvals and categories) and, when the
+  vault is unlocked, the encrypted vault fields. The master password is required to include or
+  restore fields.
 - If the browser profile or the extension's IndexedDB is cleared, the local vault cannot be opened
   with the password alone; restore a portable backup instead.
 - To request deletion of an account or its backend records, contact the publisher listed on the

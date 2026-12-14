@@ -473,61 +473,193 @@
         }
     }
 
-    function showTick(node) {
-        if (!node || !node.isConnected) return;
+    /* Liquid-glass fill confirmation: a short-lived glass outline around the
+     * field that was filled. Replaces the old green tick. */
+    function glassBorderRadiusFor(node) {
+        try {
+            const style = window.getComputedStyle(node);
+            const radius = style && style.borderRadius;
+            if (radius && radius !== '0px' && radius !== '0') return radius;
+        } catch (_) {
+            /* ignore */
+        }
+        return '8px';
+    }
 
+    function visibleRectFor(node) {
+        if (!node || node.nodeType !== 1 || !node.getBoundingClientRect) return null;
         try {
             const rect = node.getBoundingClientRect();
-            const size = 22;
-            const left = Math.min(
-                Math.max(4, window.innerWidth - size - 4),
-                Math.max(4, rect.right - size + 2)
-            );
-            const top = Math.min(
-                Math.max(4, window.innerHeight - size - 4),
-                Math.max(4, rect.top - size / 2)
-            );
+            if (!rect || rect.width < 1 || rect.height < 1) return null;
+            if (
+                rect.right <= 0 ||
+                rect.bottom <= 0 ||
+                rect.left >= window.innerWidth ||
+                rect.top >= window.innerHeight
+            ) {
+                return null;
+            }
+            return rect;
+        } catch (_) {
+            return null;
+        }
+    }
 
-            const tick = document.createElement('div');
-            tick.setAttribute('aria-hidden', 'true');
-            tick.textContent = '\u2713';
+    function resolveFillGlassTarget(node, x, y) {
+        const hasPoint = Number.isFinite(x) && Number.isFinite(y);
+
+        const own = visibleRectFor(node);
+        if (own) return { rect: own, node };
+
+        if (node && node.labels) {
+            const labels = Array.from(node.labels);
+            for (let i = 0; i < labels.length; i += 1) {
+                const rect = visibleRectFor(labels[i]);
+                if (rect) return { rect, node: labels[i] };
+            }
+        }
+
+        if (hasPoint) {
+            let atPoint = null;
+            try {
+                atPoint = document.elementFromPoint(x, y);
+            } catch (_) {
+                atPoint = null;
+            }
+            if (atPoint && atPoint.nodeType !== 1) atPoint = atPoint.parentElement;
+            const rect = visibleRectFor(atPoint);
+            if (rect) {
+                const tag = String(atPoint.tagName || '').toLowerCase();
+                if (tag !== 'html' && tag !== 'body') return { rect, node: atPoint };
+            }
+        }
+
+        let scope = node && node.parentElement;
+        for (let depth = 0; scope && depth < 5; depth += 1) {
+            const rect = visibleRectFor(scope);
+            if (rect) return { rect, node: scope };
+            scope = scope.parentElement;
+        }
+
+        if (hasPoint) {
+            return {
+                rect: { left: x, top: y, right: x, bottom: y, width: 0, height: 0 },
+                node: null
+            };
+        }
+
+        return null;
+    }
+
+    function animateElement(element, frames, options) {
+        try {
+            if (element.animate) return element.animate(frames, options);
+        } catch (_) {
+            /* ignore */
+        }
+        return null;
+    }
+
+    function showFillGlass(node, x, y) {
+        try {
+            const target = resolveFillGlassTarget(node, x, y);
+            if (!target) return;
+
+            const rect = target.rect;
+            const pad = 3;
+            const left = Math.max(0, rect.left - pad);
+            const top = Math.max(0, rect.top - pad);
+            const right = Math.min(window.innerWidth, rect.right + pad);
+            const bottom = Math.min(window.innerHeight, rect.bottom + pad);
+            const width = Math.round(right - left);
+            const height = Math.round(bottom - top);
+            if (width < 2 || height < 2) return;
+
+            const overlay = document.createElement('div');
+            overlay.className = 'infotray-fill-glass';
+            overlay.setAttribute('aria-hidden', 'true');
 
             const styles = {
                 position: 'fixed',
                 left: left + 'px',
                 top: top + 'px',
-                width: size + 'px',
-                height: size + 'px',
-                display: 'flex',
-                'align-items': 'center',
-                'justify-content': 'center',
-                'border-radius': '999px',
-                background: '#16a34a',
-                color: '#fff',
-                font: '600 14px/1 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif',
-                'box-shadow': '0 3px 10px rgba(22,163,74,.45)',
+                width: width + 'px',
+                height: height + 'px',
+                'box-sizing': 'border-box',
+                'border-radius': target.node ? glassBorderRadiusFor(target.node) : '8px',
+                border: '2px solid rgba(255, 255, 255, 0.68)',
+                background: 'linear-gradient(135deg, rgba(255, 255, 255, 0.26), rgba(255, 255, 255, 0.08) 48%, rgba(124, 199, 255, 0.18))',
+                'box-shadow': 'inset 0 1px 0 rgba(255, 255, 255, 0.85), inset 0 0 10px rgba(255, 255, 255, 0.30), inset 0 0 1px rgba(255, 255, 255, 0.75), 0 0 14px rgba(124, 199, 255, 0.40), 0 0 30px rgba(124, 199, 255, 0.20)',
+                'backdrop-filter': 'blur(5px) saturate(140%)',
+                '-webkit-backdrop-filter': 'blur(5px) saturate(140%)',
                 'pointer-events': 'none',
                 'z-index': '2147483647',
-                opacity: '0',
-                transform: 'scale(.55)',
-                transition: 'opacity .14s ease, transform .18s cubic-bezier(.2,1.4,.4,1)'
+                overflow: 'hidden',
+                'will-change': 'opacity, transform'
             };
 
             Object.keys(styles).forEach((key) => {
-                tick.style.setProperty(key, styles[key], 'important');
+                overlay.style.setProperty(key, styles[key], 'important');
             });
 
-            document.documentElement.appendChild(tick);
+            const shimmer = document.createElement('span');
+            shimmer.className = 'infotray-fill-glass-shimmer';
+            shimmer.setAttribute('aria-hidden', 'true');
 
-            requestAnimationFrame(() => {
-                tick.style.setProperty('opacity', '1', 'important');
-                tick.style.setProperty('transform', 'scale(1)', 'important');
+            const shimmerStyles = {
+                position: 'absolute',
+                top: '-25%',
+                bottom: '-25%',
+                left: '-40%',
+                width: '38%',
+                'pointer-events': 'none',
+                background: 'linear-gradient(100deg, rgba(255,255,255,0) 0%, rgba(255,255,255,0.14) 28%, rgba(255,255,255,0.72) 50%, rgba(255,255,255,0.14) 72%, rgba(255,255,255,0) 100%)',
+                'will-change': 'transform, opacity'
+            };
+
+            Object.keys(shimmerStyles).forEach((key) => {
+                shimmer.style.setProperty(key, shimmerStyles[key], 'important');
             });
+
+            overlay.appendChild(shimmer);
+            document.documentElement.appendChild(overlay);
+
+            animateElement(overlay, [
+                { opacity: 0, transform: 'scale(0.985)' },
+                { opacity: 1, transform: 'scale(1)' }
+            ], {
+                duration: 150,
+                easing: 'cubic-bezier(0.2, 0.8, 0.3, 1)',
+                fill: 'both'
+            });
+
+            const shimmerAnimation = animateElement(shimmer, [
+                { transform: 'translateX(-140%) skewX(-16deg)', opacity: 0, offset: 0 },
+                { transform: 'translateX(-80%) skewX(-16deg)', opacity: 1, offset: 0.22 },
+                { transform: 'translateX(300%) skewX(-16deg)', opacity: 1, offset: 0.78 },
+                { transform: 'translateX(380%) skewX(-16deg)', opacity: 0, offset: 1 }
+            ], {
+                duration: 780,
+                delay: 70,
+                easing: 'cubic-bezier(0.3, 0.2, 0.2, 1)',
+                fill: 'both'
+            });
+            if (!shimmerAnimation) shimmer.remove();
 
             setTimeout(() => {
-                tick.style.setProperty('opacity', '0', 'important');
-                tick.style.setProperty('transform', 'scale(.85)', 'important');
-                setTimeout(() => tick.remove(), 180);
+                const fade = animateElement(overlay, [{ opacity: 1 }, { opacity: 0 }], {
+                    duration: 180,
+                    easing: 'ease-in',
+                    fill: 'forwards'
+                });
+                if (!fade) overlay.style.opacity = '0';
+                setTimeout(() => {
+                    try {
+                        overlay.remove();
+                    } catch (_) {
+                        /* ignore */
+                    }
+                }, 180);
             }, 900);
         } catch (_) {
             /* ignore */
@@ -972,7 +1104,7 @@
                 result = { ok: false, reason: 'not-supported' };
             }
 
-            if (result && result.ok) showTick(target);
+            if (result && result.ok) showFillGlass(target, lastX, lastY);
 
             report(
                 { session: capturedSession, label: payload.label },
@@ -1029,7 +1161,7 @@
                 }
 
                 return fillTarget(target, data).then((result) => {
-                    if (result && result.ok) showTick(target);
+                    if (result && result.ok) showFillGlass(target, x, y);
                     if (sessionId) {
                         report(
                             { session: sessionId, label: data.label },
@@ -1376,29 +1508,86 @@
         .r-pin svg { width: 13px; height: 13px; }
         .r-acts svg { width: 13px; height: 13px; }
 
-        /* ---------- profile menu (sibling of the tray so it never clips) ---------- */
+        /* ---------- profile sheet (inside the tray, above tray content) ---------- */
         .menu {
-            position: fixed;
-            z-index: 2147483646;
-            top: 58px;
-            right: 21px;
-            width: 244px;
-            padding: 6px;
-            border-radius: 16px;
-            border: 1px solid rgba(255, 255, 255, 0.62);
-            background: rgba(255, 255, 255, 0.74);
-            box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.9), 0 18px 44px rgba(8, 14, 26, 0.26);
-            backdrop-filter: blur(18px) saturate(150%);
-            -webkit-backdrop-filter: blur(18px) saturate(150%);
-            pointer-events: auto;
+            --sheet-bg: #f7f3ea;
+            --fg: #191610;
+            --muted: #5d564b;
+            --faint: #898174;
+            --line: rgba(25, 22, 16, 0.13);
+            --field: rgba(25, 22, 16, 0.045);
+            --field-hover: rgba(25, 22, 16, 0.08);
+            --accent: #1b1813;
+            --accent-ink: #fbf8f1;
+            position: absolute;
+            z-index: 80;
+            top: 42px;
+            right: 8px;
+            bottom: 8px;
+            left: 8px;
+            display: flex;
+            flex-direction: column;
+            width: auto;
+            height: auto;
+            max-height: calc(100% - 50px);
+            min-height: 0;
+            padding: 8px 8px 6px;
+            border-radius: 12px;
+            border: 1px solid rgba(25, 22, 16, 0.12);
+            background: var(--sheet-bg);
+            box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.65), 0 10px 24px rgba(24, 19, 12, 0.18);
             color: var(--fg);
+            overflow: hidden;
+            pointer-events: auto;
         }
 
         #it-root[data-theme="dark"] .menu {
-            border-color: rgba(255, 255, 255, 0.16);
-            background: rgba(20, 25, 35, 0.78);
-            box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.12), 0 18px 44px rgba(0, 0, 0, 0.45);
+            --sheet-bg: #141210;
+            --fg: #f2eee5;
+            --muted: #b4ac9f;
+            --faint: #8b8376;
+            --line: rgba(255, 255, 255, 0.12);
+            --field: rgba(255, 255, 255, 0.055);
+            --field-hover: rgba(255, 255, 255, 0.10);
+            --accent: #f1ece2;
+            --accent-ink: #15120f;
+            border-color: rgba(255, 255, 255, 0.11);
+            background: var(--sheet-bg);
+            box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.06), 0 10px 24px rgba(0, 0, 0, 0.42);
         }
+
+        .menu-head {
+            flex: 0 0 auto;
+            display: flex;
+            align-items: center;
+            gap: 4px;
+            padding: 0 1px 6px;
+        }
+
+        .menu-head b {
+            flex: 1;
+            min-width: 0;
+            text-align: center;
+            font-size: 11px;
+            font-weight: 700;
+            letter-spacing: 0.02em;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .menu-body {
+            flex: 1;
+            min-height: 0;
+            padding: 1px 1px 4px;
+            overflow-y: auto;
+            overflow-x: hidden;
+            scrollbar-width: thin;
+            scrollbar-color: var(--line) transparent;
+        }
+
+        .menu-body::-webkit-scrollbar { width: 5px; }
+        .menu-body::-webkit-scrollbar-thumb { background: var(--line); border-radius: 4px; }
 
         .m-row {
             display: flex;
@@ -1507,38 +1696,21 @@
         .account-btn:hover { background: var(--field-hover); }
         .account-btn:active { background: var(--field); }
 
-        .account-btn::before,
-        .account-btn::after {
+        .account-btn::before {
             content: "";
             position: absolute;
+            inset: -1px;
+            z-index: 0;
             border-radius: 50%;
             pointer-events: none;
             opacity: 0;
-        }
-
-        .account-btn::before {
-            inset: -1px;
-            z-index: 0;
             -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1.5px));
             mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1.5px));
         }
 
-        .account-btn::after {
-            inset: -2px;
-            z-index: -1;
-            filter: blur(2.5px);
-        }
-
         .account-btn[data-plan="pro"]::before {
-            opacity: 0.68;
+            opacity: 0.72;
             background: conic-gradient(from 0deg, #f97316, #fbbf24, #6ee7b7, #38bdf8, #8b5cf6, #ec4899, #f97316);
-            animation: it-account-rainbow-spin 9s linear infinite;
-        }
-
-        .account-btn[data-plan="pro"]::after {
-            opacity: 0.16;
-            background: conic-gradient(from 0deg, #f97316, #fbbf24, #6ee7b7, #38bdf8, #8b5cf6, #ec4899, #f97316);
-            animation: it-account-rainbow-spin 9s linear infinite;
         }
 
         .account-btn:hover::before { filter: brightness(1.05) saturate(1.03); }
@@ -1575,18 +1747,6 @@
             background: #f4f0e8;
         }
 
-        @keyframes it-account-rainbow-spin {
-            from { transform: rotate(0deg); }
-            to { transform: rotate(360deg); }
-        }
-
-        @media (prefers-reduced-motion: reduce) {
-            .account-btn[data-plan="pro"]::before,
-            .account-btn[data-plan="pro"]::after {
-                animation: none;
-            }
-        }
-
         .account-sheet {
             --sheet-bg: #f7f3ea;
             --fg: #191610;
@@ -1608,10 +1768,8 @@
             padding: 8px 8px 6px;
             border-radius: 12px;
             border: 1px solid rgba(25, 22, 16, 0.12);
-            background: rgba(247, 243, 234, 0.95);
-            box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.65), 0 14px 30px rgba(24, 19, 12, 0.20);
-            backdrop-filter: blur(18px) saturate(115%);
-            -webkit-backdrop-filter: blur(18px) saturate(115%);
+            background: var(--sheet-bg);
+            box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.65), 0 10px 24px rgba(24, 19, 12, 0.18);
             color: var(--fg);
             overflow: hidden;
             pointer-events: auto;
@@ -1628,8 +1786,8 @@
             --accent: #f1ece2;
             --accent-ink: #15120f;
             border-color: rgba(255, 255, 255, 0.11);
-            background: rgba(20, 18, 16, 0.95);
-            box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.06), 0 14px 30px rgba(0, 0, 0, 0.48);
+            background: var(--sheet-bg);
+            box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.06), 0 10px 24px rgba(0, 0, 0, 0.42);
         }
 
         .account-sheet-head {
@@ -1669,6 +1827,109 @@
 
         .account-sheet-body::-webkit-scrollbar { width: 5px; }
         .account-sheet-body::-webkit-scrollbar-thumb { background: var(--line); border-radius: 4px; }
+
+        .account-sheet-foot {
+            flex: 0 0 auto;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 6px;
+            margin-top: 5px;
+            padding: 7px 3px 1px;
+            border-top: 1px solid var(--line);
+            background: var(--sheet-bg);
+        }
+
+        .account-sheet-foot[hidden] { display: none; }
+
+        .acct-foot-summary {
+            flex: 1 1 92px;
+            min-width: 0;
+            display: flex;
+            flex-direction: column;
+            gap: 1px;
+        }
+
+        .acct-foot-status {
+            font-size: 9.5px;
+            font-weight: 750;
+            line-height: 1.2;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .acct-foot-sub {
+            font-size: 8px;
+            font-weight: 600;
+            line-height: 1.2;
+            color: var(--faint);
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .acct-foot-actions {
+            display: flex;
+            align-items: center;
+            justify-content: flex-end;
+            flex-wrap: wrap;
+            gap: 4px;
+        }
+
+        #it-root .account-sheet-foot .it-primary-btn {
+            width: auto;
+            flex: 0 0 auto;
+            padding: 6px 9px;
+            font-size: 9.5px;
+            font-weight: 750;
+            line-height: 1;
+            border-radius: 3px;
+        }
+
+        #it-root .account-sheet-foot .it-primary-btn:hover:not(:disabled) { filter: brightness(1.08); }
+        #it-root .account-sheet-foot .it-primary-btn.it-secondary:hover:not(:disabled) {
+            background: var(--field-hover);
+            filter: none;
+        }
+
+        #it-root .acct-foot-signout {
+            border: 1px solid var(--line);
+            border-radius: 3px;
+            background: transparent;
+            color: var(--muted);
+            padding: 6px 9px;
+            font-size: 9.5px;
+            font-weight: 700;
+            line-height: 1;
+            cursor: pointer;
+        }
+
+        #it-root .acct-foot-signout:hover:not(:disabled) {
+            border-color: var(--danger);
+            color: var(--danger);
+            background: var(--field-hover);
+        }
+
+        #it-root .acct-foot-signout:disabled { opacity: 0.45; cursor: default; }
+
+        #it-root .acct-foot-link {
+            border: 0;
+            border-radius: 2px;
+            background: transparent;
+            color: var(--muted);
+            padding: 5px 2px;
+            font-size: 8.5px;
+            font-weight: 650;
+            line-height: 1.2;
+            cursor: pointer;
+            text-decoration: underline;
+            text-underline-offset: 2px;
+        }
+
+        #it-root .acct-foot-link:hover:not(:disabled) { color: var(--fg); background: var(--field-hover); }
+        #it-root .acct-foot-link:disabled { opacity: 0.5; cursor: default; }
 
         .acct-hero {
             display: flex;
@@ -1815,7 +2076,11 @@
         }
 
         #it-root .acct-seg-btn {
-            border: 0;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 4px;
+            border: 1px solid transparent;
             border-radius: 2px;
             background: transparent;
             color: var(--muted);
@@ -1824,10 +2089,46 @@
             font-weight: 650;
             line-height: 1;
             cursor: pointer;
+            transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
         }
 
-        .acct-seg-btn:hover { color: var(--fg); }
-        .acct-seg-btn.active { background: var(--fg); color: var(--sheet-bg); }
+        #it-root .acct-seg-btn::before {
+            content: "";
+            width: 5px;
+            height: 5px;
+            flex: 0 0 auto;
+            border-radius: 50%;
+            background: currentColor;
+            opacity: 0;
+        }
+
+        #it-root .acct-seg-btn:hover {
+            background: var(--field-hover);
+            border-color: var(--line);
+            color: var(--fg);
+        }
+
+        #it-root .acct-seg-btn:focus-visible {
+            outline: 1px solid var(--fg);
+            outline-offset: 1px;
+        }
+
+        #it-root .acct-seg-btn.active {
+            background: var(--fg);
+            border-color: var(--fg);
+            color: var(--sheet-bg);
+            font-weight: 800;
+            box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
+        }
+
+        #it-root .acct-seg-btn.active::before { opacity: 1; }
+
+        #it-root .acct-seg-btn.active:hover {
+            background: var(--fg);
+            border-color: var(--fg);
+            color: var(--sheet-bg);
+            filter: brightness(1.06);
+        }
 
         .acct-segmented-wide { width: 100%; }
         .acct-segmented-wide .acct-seg-btn { flex: 1; padding: 5px 4px; }
@@ -1862,6 +2163,17 @@
         #it-root .acct-switch.on { background: var(--fg); border-color: var(--fg); }
         .acct-switch.on .acct-switch-knob { left: 13px; background: var(--sheet-bg); }
 
+        #it-root .acct-switch:hover:not(:disabled) {
+            border-color: var(--faint);
+            background: var(--field-hover);
+        }
+
+        #it-root .acct-switch.on:hover:not(:disabled) {
+            border-color: var(--fg);
+            background: var(--fg);
+            filter: brightness(1.08);
+        }
+
         .acct-minute-controls { display: flex; align-items: center; gap: 4px; flex: 0 0 auto; }
 
         #it-root .acct-number {
@@ -1877,6 +2189,8 @@
             text-align: right;
         }
 
+        #it-root .acct-number:hover:not(:disabled) { border-color: var(--faint); }
+        #it-root .acct-number:focus { outline: none; border-color: var(--fg); }
         #it-root .acct-number:disabled { opacity: 0.45; cursor: not-allowed; }
         .acct-minute-unit { font-size: 8.5px; font-weight: 600; line-height: 1; color: var(--faint); }
 
@@ -1892,6 +2206,7 @@
             cursor: pointer;
         }
 
+        #it-root .acct-save-btn:hover:not(:disabled) { filter: brightness(1.08); }
         #it-root .acct-save-btn:disabled { opacity: 0.4; cursor: not-allowed; }
         .acct-hint { margin: 6px 0 0; font-size: 8.5px; font-weight: 500; line-height: 1.4; color: var(--faint); }
 
@@ -1904,6 +2219,61 @@
         }
 
         .acct-plans { display: flex; flex-direction: column; gap: 6px; }
+
+        .acct-plan-summary { display: flex; flex-direction: column; gap: 6px; }
+
+        .acct-plan-mini-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 4px;
+        }
+
+        .acct-plan-mini {
+            display: flex;
+            flex-direction: column;
+            gap: 1px;
+            min-width: 0;
+            padding: 6px 7px;
+            border: 1px solid var(--line);
+            border-radius: 3px;
+            background: var(--sheet-bg);
+        }
+
+        .acct-plan-mini.current {
+            border-color: var(--fg);
+            background: var(--field-hover);
+            box-shadow: inset 0 0 0 1px var(--fg);
+        }
+
+        .acct-plan-mini-name {
+            font-size: 8px;
+            font-weight: 800;
+            line-height: 1.2;
+            letter-spacing: 0.06em;
+            text-transform: uppercase;
+            color: var(--faint);
+        }
+
+        .acct-plan-mini.current .acct-plan-mini-name { color: var(--fg); }
+        .acct-plan-mini-price { font-size: 12px; font-weight: 750; line-height: 1.2; }
+        .acct-plan-mini-price small { font-size: 8px; font-weight: 600; color: var(--faint); }
+
+        .acct-plan-mini-note {
+            font-size: 8.2px;
+            font-weight: 600;
+            line-height: 1.3;
+            color: var(--muted);
+        }
+
+        .acct-plan-mini.current .acct-plan-mini-note { color: var(--fg); font-weight: 700; }
+
+        .acct-plan-summary-actions { display: flex; gap: 4px; }
+        #it-root .acct-plan-summary-actions .it-primary-btn {
+            flex: 1;
+            padding: 7px 8px;
+            font-size: 9.5px;
+            border-radius: 3px;
+        }
 
         .acct-plan {
             display: flex;
@@ -1960,6 +2330,13 @@
         }
 
         #it-root .acct-plan .it-primary-btn { padding: 8px 10px; font-size: 10.5px; border-radius: 3px; }
+        #it-root .acct-plan .it-primary-btn:hover:not(:disabled),
+        #it-root .acct-plan-summary .it-primary-btn:hover:not(:disabled) { filter: brightness(1.08); }
+        #it-root .acct-plan .it-primary-btn.it-secondary:hover:not(:disabled),
+        #it-root .acct-plan-summary .it-primary-btn.it-secondary:hover:not(:disabled) {
+            background: var(--field-hover);
+            filter: none;
+        }
 
         .acct-checkout {
             display: flex;
@@ -2821,10 +3198,17 @@
                         <button type="button" class="icon-btn" id="it-account-close" title="Close account" aria-label="Close account" data-ico="x"></button>
                     </div>
                     <div class="account-sheet-body" id="it-account-body"></div>
+                    <div class="account-sheet-foot" id="it-account-foot" hidden></div>
+                </section>
+
+                <section id="it-profile-menu" class="menu" tabindex="-1" hidden aria-label="Profiles">
+                    <div class="menu-head">
+                        <b>Profiles</b>
+                        <button type="button" class="icon-btn" id="it-profile-close" title="Close profiles" aria-label="Close profiles" data-ico="x"></button>
+                    </div>
+                    <div class="menu-body" id="it-profile-menu-body"></div>
                 </section>
             </aside>
-
-            <div id="it-profile-menu" class="menu" hidden></div>
 
             <div id="it-ghost" class="ghost" aria-hidden="true">
                 <span class="r-ico" id="it-ghost-ico" data-tone="slate"></span>
@@ -2957,6 +3341,8 @@
 
         const profileButton = byId('it-profile-btn');
         const profileMenu = byId('it-profile-menu');
+        const profileMenuBody = byId('it-profile-menu-body');
+        const profileClose = byId('it-profile-close');
         const profileImportFile = byId('it-profile-import-file');
 
         const accountButton = byId('it-account-btn');
@@ -2964,6 +3350,7 @@
         const accountSheet = byId('it-account-sheet');
         const accountSheetTitle = byId('it-account-title');
         const accountSheetBody = byId('it-account-body');
+        const accountFoot = byId('it-account-foot');
         const accountBackButton = byId('it-account-back');
         const accountClose = byId('it-account-close');
         const settingsImportFile = byId('it-settings-import-file');
@@ -4042,8 +4429,8 @@
 
         function renderProfiles() {
             if (!vault) {
-                profileMenu.replaceChildren();
-                profileMenu.hidden = true;
+                profileMenuBody.replaceChildren();
+                closeProfileMenu();
                 return;
             }
 
@@ -4124,7 +4511,7 @@
             });
             fragment.appendChild(add);
 
-            profileMenu.replaceChildren(fragment);
+            profileMenuBody.replaceChildren(fragment);
         }
 
         function menuAction(icon, title, className, handler) {
@@ -4147,6 +4534,7 @@
                 closeProfileMenu();
                 return;
             }
+            closeAccountSheet(true);
             renderProfiles();
             profileMenu.hidden = false;
             profileButton.classList.add('on');
@@ -6046,6 +6434,31 @@
             return button;
         }
 
+        function accountFieldsDataRows() {
+            const unlocked = !!vault;
+            return [
+                accountButtonRow(
+                    'upload',
+                    'Import settings + fields',
+                    'Encrypted fields backup included; backup master password required.',
+                    () => {
+                        settingsImportFile.value = '';
+                        settingsImportFile.click();
+                    },
+                    { chev: true }
+                ),
+                accountButtonRow(
+                    'download',
+                    'Export settings + fields',
+                    unlocked
+                        ? 'Encrypted fields backup included; master password required.'
+                        : 'Settings only until you unlock the vault to include fields.',
+                    () => exportSettings(),
+                    { chev: true }
+                )
+            ];
+        }
+
         function accountBuildSignedOut() {
             const nodes = [];
 
@@ -6098,6 +6511,14 @@
             });
             actions.appendChild(close);
             nodes.push(actions);
+
+            const plans = accountSection('Plans');
+            plans.appendChild(accountPlanSummaryCard());
+            nodes.push(plans);
+
+            const data = accountSection('Settings data');
+            data.appendChild(accountCardRows(accountFieldsDataRows()));
+            nodes.push(data);
 
             return nodes;
         }
@@ -6441,25 +6862,7 @@
             nodes.push(siteApprovals);
 
             const data = accountSection('Settings data');
-            data.appendChild(accountCardRows([
-                accountButtonRow(
-                    'upload',
-                    'Import settings',
-                    'Restore theme, auto-lock, site approvals and categories.',
-                    () => {
-                        settingsImportFile.value = '';
-                        settingsImportFile.click();
-                    },
-                    { chev: true }
-                ),
-                accountButtonRow(
-                    'download',
-                    'Export settings',
-                    'Download a JSON copy of your local settings.',
-                    () => exportSettings(),
-                    { chev: true }
-                )
-            ]));
+            data.appendChild(accountCardRows(accountFieldsDataRows()));
             nodes.push(data);
 
             return nodes;
@@ -6485,27 +6888,13 @@
 
             nodes.push(accountStatsNode());
 
+            const plans = accountSection('Plans');
+            plans.appendChild(accountPlanSummaryCard());
+            nodes.push(plans);
+
             const preferences = accountSection('Preferences');
             preferences.appendChild(accountAppearanceCard());
-            preferences.appendChild(accountCardRows([
-                accountButtonRow(
-                    'upload',
-                    'Import settings',
-                    'Restore theme, auto-lock, site approvals and categories.',
-                    () => {
-                        settingsImportFile.value = '';
-                        settingsImportFile.click();
-                    },
-                    { chev: true }
-                ),
-                accountButtonRow(
-                    'download',
-                    'Export settings',
-                    'Download a JSON copy of your app settings.',
-                    () => exportSettings(),
-                    { chev: true }
-                )
-            ]));
+            preferences.appendChild(accountCardRows(accountFieldsDataRows()));
             nodes.push(preferences);
 
             const security = accountSection('Security');
@@ -6564,16 +6953,6 @@
             ]));
             nodes.push(support);
 
-            nodes.push(accountCardRows([
-                accountButtonRow(
-                    'logout',
-                    'Sign out',
-                    'You can keep using this browser after signing out.',
-                    () => signOutAccount(),
-                    { danger: true }
-                )
-            ]));
-
             return nodes;
         }
 
@@ -6590,6 +6969,59 @@
             const list = el('ul', 'acct-features');
             features.forEach((feature) => list.appendChild(el('li', '', feature)));
             card.appendChild(list);
+            return card;
+        }
+
+        function accountPlanSummaryCard() {
+            const signedIn = accountSignedIn();
+            const pro = accountPro();
+            const card = el('div', 'acct-card acct-card-pad acct-plan-summary');
+            const grid = el('div', 'acct-plan-mini-grid');
+
+            const free = el('div', 'acct-plan-mini' + (!pro ? ' current' : ''));
+            free.appendChild(el('span', 'acct-plan-mini-name', 'Free'));
+            free.appendChild(el('span', 'acct-plan-mini-price', '₹0'));
+            free.appendChild(el('span', 'acct-plan-mini-note', !pro
+                ? 'Current plan · 2 profiles · 10 fields'
+                : '2 profiles · 10 fields'));
+            grid.appendChild(free);
+
+            const proMini = el('div', 'acct-plan-mini' + (pro ? ' current' : ''));
+            proMini.appendChild(el('span', 'acct-plan-mini-name', 'Pro'));
+            const proPrice = el('span', 'acct-plan-mini-price', '₹499');
+            proPrice.appendChild(el('small', '', ' one-time'));
+            proMini.appendChild(proPrice);
+            proMini.appendChild(el('span', 'acct-plan-mini-note', pro
+                ? 'Lifetime active'
+                : 'Unlimited fields · file uploads'));
+            grid.appendChild(proMini);
+
+            card.appendChild(grid);
+
+            const actions = el('div', 'acct-plan-summary-actions');
+            const view = el('button', 'it-primary-btn it-secondary', 'View plans');
+            view.type = 'button';
+            view.addEventListener('click', (event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                accountOpen('plans');
+            });
+            actions.appendChild(view);
+
+            if (!pro) {
+                const upgrade = el('button', 'it-primary-btn', signedIn ? 'Upgrade ₹499' : 'Sign in to upgrade');
+                upgrade.type = 'button';
+                upgrade.disabled = accountBusy;
+                upgrade.addEventListener('click', (event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    if (signedIn) accountOpen('plans');
+                    else accountOpen('login');
+                });
+                actions.appendChild(upgrade);
+            }
+
+            card.appendChild(actions);
             return card;
         }
 
@@ -6741,12 +7173,81 @@
             return nodes;
         }
 
+        function accountRenderFooter() {
+            if (!accountFoot) return;
+            const visible = accountView === 'home' || accountView === 'settings';
+            accountFoot.hidden = !visible;
+            accountFoot.replaceChildren();
+            if (!visible) return;
+
+            const summary = el('div', 'acct-foot-summary');
+            const actions = el('div', 'acct-foot-actions');
+
+            if (accountSignedIn()) {
+                summary.appendChild(el('span', 'acct-foot-status', accountPro() ? 'Pro lifetime' : 'Free plan'));
+                summary.appendChild(el('span', 'acct-foot-sub', accountPro()
+                    ? 'Lifetime active'
+                    : 'Limited plan'));
+
+                const plans = el('button', 'it-primary-btn' + (accountPro() ? ' it-secondary' : ''), accountPro()
+                    ? 'View plans'
+                    : 'Upgrade ₹499');
+                plans.type = 'button';
+                plans.disabled = accountBusy;
+                plans.addEventListener('click', (event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    accountOpen('plans');
+                });
+                actions.appendChild(plans);
+
+                const signOut = el('button', 'acct-foot-signout', 'Sign out');
+                signOut.type = 'button';
+                signOut.disabled = accountBusy;
+                signOut.addEventListener('click', (event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    signOutAccount();
+                });
+                actions.appendChild(signOut);
+            } else {
+                summary.appendChild(el('span', 'acct-foot-status', 'Not signed in'));
+                summary.appendChild(el('span', 'acct-foot-sub', accountState.loading
+                    ? 'Checking account…'
+                    : 'Sign in to manage plans'));
+
+                const signIn = el('button', 'it-primary-btn', accountBusy ? 'Signing in…' : 'Sign in with Google');
+                signIn.type = 'button';
+                signIn.disabled = accountBusy;
+                signIn.addEventListener('click', (event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    startGoogleLogin(accountReferral || '');
+                });
+                actions.appendChild(signIn);
+
+                const referral = el('button', 'acct-foot-link', 'Have a referral code?');
+                referral.type = 'button';
+                referral.disabled = accountBusy;
+                referral.addEventListener('click', (event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    accountOpen('referral');
+                });
+                actions.appendChild(referral);
+            }
+
+            accountFoot.appendChild(summary);
+            accountFoot.appendChild(actions);
+        }
+
         function accountRenderSheet() {
             if (!accountSheetBody) return;
             const scrollTop = accountSheetBody.scrollTop;
 
             accountSheetTitle.textContent = ACCOUNT_VIEW_TITLES[accountView] || 'Account';
             accountBackButton.hidden = accountView === 'home';
+            accountRenderFooter();
 
             const nodes = [];
             const reason = accountReasonNode();
@@ -7126,7 +7627,7 @@
             }
         }
 
-        function exportSettings() {
+        async function exportSettings() {
             try {
                 const categories = vault && vault.settings && vault.settings.categories
                     ? Object.assign({}, vault.settings.categories)
@@ -7145,9 +7646,39 @@
                         activeProfileId: activeProfileId || savedActiveProfileId || null
                     }
                 };
+
+                let vaultIncluded = false;
+                let vaultNote = ' Settings only; unlock to include fields.';
+
+                if (vault) {
+                    const saved = await persistVault();
+                    if (saved) {
+                        try {
+                            const response = await send({ action: 'vault_export' });
+                            if (response && response.backup && !response.error) {
+                                payload.vaultBackup = response.backup;
+                                payload.vaultBackupKind = 'infotray-encrypted-vault';
+                                vaultIncluded = true;
+                                vaultNote = '';
+                            } else if (response && response.error === 'LOCKED') {
+                                vaultNote = ' Settings only; unlock to include fields.';
+                            } else {
+                                vaultNote = ' Settings only; encrypted backup unavailable.';
+                            }
+                        } catch (_) {
+                            vaultNote = ' Settings only; encrypted backup unavailable.';
+                        }
+                    } else {
+                        vaultNote = ' Settings only; encrypted backup could not be saved.';
+                    }
+                }
+
                 const date = new Date().toISOString().slice(0, 10);
-                downloadJson(payload, 'infotray-settings-' + date + '.json');
-                showToast('Settings exported.', 'success');
+                downloadJson(payload, 'infotray-settings-and-fields-' + date + '.json');
+                showToast(
+                    (vaultIncluded ? 'Settings and encrypted fields exported.' : 'Settings exported.') + vaultNote,
+                    'success'
+                );
             } catch (_) {
                 showToast('Could not export settings.', 'error');
             }
@@ -7217,6 +7748,79 @@
             const applied = [];
             let note = '';
 
+            const backup = raw.vaultBackup && typeof raw.vaultBackup === 'object' && !Array.isArray(raw.vaultBackup)
+                ? raw.vaultBackup
+                : null;
+
+            if (backup) {
+                const replace = await askConfirm(
+                    'This file includes an encrypted fields backup. Importing it replaces the vault in this browser. Continue?',
+                    'Replace the current vault?'
+                );
+
+                if (!replace) {
+                    const settingsOnly = await askConfirm(
+                        'Keep the current vault and import settings only? The encrypted fields in this file will not be imported.',
+                        'Import settings only'
+                    );
+                    if (!settingsOnly) {
+                        showToast('Import cancelled. Nothing changed.', 'info');
+                        return;
+                    }
+                    note = ' Fields were not imported.';
+                } else {
+                    const password = await askPrompt(
+                        'Backup master password',
+                        'Enter the master password that was used for this encrypted fields backup.',
+                        '',
+                        'password',
+                        'Backup master password'
+                    );
+
+                    if (password == null) {
+                        const settingsOnly = await askConfirm(
+                            'No backup password entered. Import settings only and keep the current vault?',
+                            'Import settings only'
+                        );
+                        if (!settingsOnly) {
+                            showToast('Import cancelled. Nothing changed.', 'info');
+                            return;
+                        }
+                        note = ' Fields were not imported.';
+                    } else {
+                        let response = null;
+                        try {
+                            response = await send({
+                                action: 'vault_import',
+                                backup,
+                                password
+                            });
+                        } catch (_) {
+                            response = null;
+                        }
+
+                        if (!response || response.error || !response.vault) {
+                            const code = response && response.error;
+                            if (code === 'BAD_PASSWORD') {
+                                showToast('Wrong master password for this fields backup. Nothing was changed.', 'error');
+                            } else if (code === 'BAD_BACKUP') {
+                                showToast('The encrypted fields backup is not valid. Nothing was changed.', 'error');
+                            } else if (code === 'VAULT_TOO_LARGE') {
+                                showToast('That fields backup is too large to import (12 MB limit). Nothing was changed.', 'error');
+                            } else {
+                                showToast('Could not import the fields backup. Nothing was changed.', 'error');
+                            }
+                            return;
+                        }
+
+                        setVault(response.vault);
+                        setView('vault');
+                        touchActivity();
+                        applied.push('fields');
+                    }
+                }
+            }
+
             applied.push(...applyImportedLocalSettings(settings));
 
             if (settings.theme === 'light' || settings.theme === 'dark' || settings.theme === 'auto') {
@@ -7246,7 +7850,7 @@
                             renderTabs();
                             renderVault();
                         }
-                        note = ' Categories could not be saved.';
+                        note += ' Categories could not be saved.';
                     }
                 }
 
@@ -7260,7 +7864,7 @@
                     applied.push('active profile');
                 }
             } else if (categories || settings.activeProfileId) {
-                note = ' Unlock the vault to import categories and the active profile.';
+                note += ' Unlock the vault to import categories and the active profile.';
             }
 
             const summary = applied.length
@@ -7300,6 +7904,7 @@
                 }, 380);
             } else {
                 cancelDrag();
+                closeProfileMenu();
                 closeAccountSheet(true);
                 const active = shadow.activeElement;
                 if (active && active !== shadow.body && tray.contains(active)) {
@@ -7416,6 +8021,12 @@
             event.preventDefault();
             event.stopPropagation();
             openProfileMenu();
+        });
+
+        profileClose.addEventListener('click', (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            closeProfileMenu();
         });
 
         accountButton.addEventListener('click', (event) => {
@@ -7540,15 +8151,15 @@
                 return;
             }
 
-            if (editorView.classList.contains('active')) {
-                event.preventDefault();
-                closeEditor();
-                return;
-            }
-
             if (!profileMenu.hidden) {
                 event.preventDefault();
                 closeProfileMenu();
+                return;
+            }
+
+            if (editorView.classList.contains('active')) {
+                event.preventDefault();
+                closeEditor();
                 return;
             }
 

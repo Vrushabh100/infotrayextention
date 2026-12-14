@@ -2,6 +2,31 @@
 
 All notable changes to Infotray. The extension version is the manifest version.
 
+## Infotray 2.2.4 — 15 December 2026
+
+Interface and settings-portability release. The vault format, cryptography, permissions, host
+permissions, network behavior and pinned extension ID are unchanged.
+
+- Redesigned the account header and sheet footer. The footer keeps **Sign in** or **Sign out**
+  visible beside the current plan actions on the account home and settings views.
+- Profiles now open in an in-tray sheet layered above the vault list instead of a detached menu.
+  Rows use explicit hover and selected states; switch, update, delete, export and import stay inside
+  the tray.
+- The Pro account ring is now a static rainbow glow with no animation. Free and guest states have
+  no glow.
+- Account > Settings data exports and imports appearance, auto-lock, site approvals and categories,
+  and includes an encrypted vault payload when the vault is unlocked. The master password is
+  required to include or restore fields; import can keep the current vault and apply settings only
+  or replace it with the encrypted fields in the file.
+- Filled fields are confirmed with a short-lived liquid-glass border around the target field. The
+  old green tick/checkmark is removed.
+- Preserved from 2.2.3: Ask every time / Auto-trust / Never ask Site approvals, 10-minute default
+  auto-lock configurable from 1–120 minutes or off, and hidden/associated file-input resolution for
+  drag-drop, including empty-MIME files.
+- Preserved security baseline: same-origin iframe-only fill, top-frame-only vault actions,
+  five-minute plan refresh with cached fallback, and the 12 MB serialized vault cap.
+- Rebuilt the release package as `infotray-2.2.4.zip` with `manifest.json` at the ZIP root.
+
 ## Infotray 2.2.3 — 14 December 2026
 
 Interface and local-settings release. The vault format, cryptography, permissions, host permissions,
