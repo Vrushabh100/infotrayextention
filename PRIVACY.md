@@ -1,6 +1,6 @@
 # Infotray — Privacy Policy
 
-Last updated: 11 December 2026 · Applies to Infotray 2.2.2
+Last updated: 14 December 2026 · Applies to Infotray 2.2.3
 
 Infotray is an encrypted identity vault for desktop Chrome and Edge. Vault fields and files stay
 local and encrypted. An optional Google account adds plan, referral, purchase and bug-report
@@ -18,8 +18,11 @@ what those optional actions send, and what never leaves the device.
 - Those actions send account, plan, referral, payment and bug-report metadata. They never send
   vault contents, field values, attachments or decryption material.
 - Drag-to-fill runs in the top frame and same-origin iframes only. Cross-origin iframe fill is
-  disabled for security, and a drag that carries a file asks for site confirmation before the
-  attachment is written to the input.
+  disabled for security. A drag that carries a file asks for site approval according to your Site
+  approvals setting, and file drops resolve hidden or associated file inputs.
+- Sensitive and file drops follow the Site approvals setting: Ask every time (default), Auto-trust
+  or Never ask. Auto-trust approves the current site for the page load without a prompt; Never ask
+  blocks sensitive and file drops on unapproved sites.
 - Vault setup, unlock, read, save, lock, export and import messages are accepted only from the tab's
   top frame; an embedded frame cannot request, export or import the vault.
 - A vault save or backup import whose serialized payload exceeds 12 MB is rejected before
@@ -41,11 +44,12 @@ the encrypted vault blob:
 - Encrypted vault bytes, KDF salt and IV. The ciphertext is the only copy of the vault contents.
 
 It also stores small preferences in `chrome.storage.local`: the active profile id, your theme
-choice, tray geometry, a random extension device id, local usage counters, and the encrypted
-account session. The account session is stored under `infotray_auth_enc_v1`, is sealed with the
-same non-extractable device key as the vault, and is separate from the vault: it cannot decrypt
-vault contents and the vault cannot be used as a session. The session also records when the plan
-was last checked; it is encrypted with the same device key.
+choice, the auto-lock on/off state and timeout, the site-approval mode, tray geometry, a random
+extension device id, local usage counters, and the encrypted account session. The account session is
+stored under `infotray_auth_enc_v1`, is sealed with the same non-extractable device key as the vault,
+and is separate from the vault: it cannot decrypt vault contents and the vault cannot be used as a
+session. The session also records when the plan was last checked; it is encrypted with the same
+device key.
 
 A non-extractable AES-GCM **device key** is stored in the extension's IndexedDB and used to seal the
 stored vault and account session. The key cannot be exported by page scripts; it stays in this
@@ -96,7 +100,9 @@ out clears it. It is not a website cookie and cannot unlock the vault.
 - Device binding: the password envelope is wrapped again with a non-extractable AES-GCM device key in
   IndexedDB, so the stored blob or an exported file alone is not enough.
 - While unlocked, the derived key is kept in `chrome.storage.session`, which is memory-only and
-  restricted to trusted extension contexts. It is cleared on lock and when the browser closes.
+  restricted to trusted extension contexts. It is cleared on lock, after the configured auto-lock
+  timeout (10 minutes by default, adjustable from 1 to 120 minutes or off), and when the browser
+  closes.
 
 ## Permissions
 
@@ -107,9 +113,10 @@ out clears it. It is not a website cookie and cannot unlock the vault.
 - **Content script on all sites** — required to show the tray and to fill fields on the page you are
   visiting. The script only reads the field you drop a value onto and does not collect page data.
   Drag-to-fill runs in the top frame and same-origin iframes only; cross-origin iframe fill is
-  disabled. A drag that carries a file asks for site confirmation before attaching it. Vault
-  setup, unlock, read, save, lock, export and import messages are accepted only from the top frame,
-  so an embedded frame cannot request or export the vault.
+  disabled. A drag that carries a file follows the Site approvals setting, and a drop on a visible
+  upload control resolves its hidden or associated file input. Vault setup, unlock, read, save,
+  lock, export and import messages are accepted only from the top frame, so an embedded frame
+  cannot request or export the vault.
 
 The extension ships no OAuth client secret. Its public Google OAuth client ID, backend URL and
 version live in `config.js`. The pinned extension ID
@@ -134,6 +141,11 @@ its own analytics; those tags do not run in the extension.
   of its local data. Exports are deliberately portable (not device-bound).
 - Sign out at any time to clear the encrypted account session from the extension.
 - Lock the vault at any time; the key is erased from memory immediately.
+- Choose a 1–120 minute auto-lock timeout, or turn auto-lock off, in Account > Security. The header
+  lock icon always locks the vault immediately.
+- Choose Ask every time, Auto-trust or Never ask under Account > Site approvals.
+- Export and import local settings (theme, auto-lock, site approvals and categories) without
+  exporting vault contents.
 - If the browser profile or the extension's IndexedDB is cleared, the local vault cannot be opened
   with the password alone; restore a portable backup instead.
 - To request deletion of an account or its backend records, contact the publisher listed on the

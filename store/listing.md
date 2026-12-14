@@ -31,10 +31,11 @@ BUILT FOR PRIVACY
 • A non-extractable, device-bound key wraps the stored vault
 • Master password is never stored and never leaves the device
 • Encryption key lives in memory only and is cleared on lock
-• Auto-locks after 5 minutes of inactivity
+• Auto-locks after 10 minutes by default; set 1–120 minutes or off in Account > Security
 • The vault and fill engine make no network requests
 • Drag-to-fill runs in the top frame and same-origin iframes only
-• Any drag that carries a file asks for site confirmation
+• Site approvals: Ask every time (default), Auto-trust, or Never ask
+• File drops resolve hidden or associated file inputs and accept empty-MIME files
 • Vault setup, unlock, read, save, export and import are top-frame only
 • Plan status refreshes at most once every five minutes and falls back to the cached plan
 • Vault saves and backup imports over 12 MB are rejected before encryption
@@ -49,13 +50,15 @@ ACCOUNT AND PLANS
 
 FAST TO USE
 • Floating liquid-glass tray that stays out of the way
-• Rectangular profile control and a circular account ring (mint Free, rainbow Pro)
+• Compact profile icon and account button in the header; Pro carries a rainbow ring
 • Add several label/value fields in one pass
 • Drag to fill text fields and attach files to upload inputs
-• First credential drop on a site asks for confirmation
+• First sensitive or file drop on a site follows your Site approvals choice
 • Keyboard copy: focus a row and press Enter, then paste
 • Frequently used fields rise to the top; organise with categories
-• Multiple profiles (Self, family, clients) from the header profile control
+• Multiple profiles (Self, family, clients) from the header profile icon
+• In-tray account sheet: plan and usage, Preferences, Security, Site approvals, referral, Buy Pro, support and About
+• Local settings when signed out: appearance, auto-lock, site approvals and settings import/export
 • Undo the last add, edit or delete
 • Light, dark and automatic themes
 
@@ -88,7 +91,7 @@ English
   payment and bug-report API calls the user explicitly starts. Vault data is never included.
 - Content script on all sites — Renders the tray on the current page and fills the field you drop
   a value onto. It reads only the target field at drop time; it does not collect page content or
-  browsing history. Credential and file drops ask for site confirmation first. Cross-origin iframe
+  browsing history. Sensitive and file drops follow the Site approvals setting. Cross-origin iframe
   fill is disabled, and vault setup, unlock, read, save, lock, export and import requests are
   accepted only from the tab's top frame.
 
@@ -119,4 +122,4 @@ contain no personal data.
 
 ## Version
 
-Infotray 2.2.2 — see `extension/manifest.json`.
+Infotray 2.2.3 — see `extension/manifest.json`.

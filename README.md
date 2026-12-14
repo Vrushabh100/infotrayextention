@@ -1,4 +1,4 @@
-# Infotray 2.2.2
+# Infotray 2.2.3
 
 Encrypted identity vault with secure in-page autofill. A floating glass tray that stays out of
 the way until you need it: open it with `Alt + I` (or the toolbar button), then drag a saved field
@@ -6,10 +6,10 @@ straight onto any form input.
 
 ![Infotray](store/screenshot-light-1280x800.png)
 
-Infotray 2.2.2 is an extension-first security release. The vault, field values and files stay on the
-device. An optional Google account adds plan, referral, purchase and bug-report features; those
-actions contact the Infotray backend explicitly and never receive vault contents. The website is
-download-only.
+Infotray 2.2.3 is an extension-first release focused on the tray interface and local security
+settings. The vault, field values and files stay on the device. An optional Google account adds
+plan, referral, purchase and bug-report features; those actions contact the Infotray backend
+explicitly and never receive vault contents. The website is download-only.
 
 ## Highlights
 
@@ -21,17 +21,20 @@ download-only.
   the stored blob (or a backup) alone is not enough to decrypt the live vault.
 - **Master password never stored** — wrong passwords are rejected in the background service worker.
 - **Drag to fill** — drag a row onto a text input or file upload to fill it instantly in the top
-  frame and in same-origin iframes. Cross-origin iframe fill is disabled for security. No clipboard
-  round-trip, no page permissions beyond content-script injection.
-- **Site confirmation** — the first credential or file drop on a new site asks for confirmation, so
-  a lookalike or malicious page cannot silently receive a password or attachment.
+  frame and in same-origin iframes. Cross-origin iframe fill is disabled for security. File drops
+  resolve visible upload controls to their hidden or associated file input, and files with an empty
+  MIME type are accepted. No clipboard round-trip, no page permissions beyond content-script
+  injection.
+- **Site approvals** — the first credential or file drop on a site asks once per page load by
+  default, so a lookalike or malicious page cannot silently receive a password or attachment.
+  Account > Site approvals can switch to **Auto-trust** (no prompt) or **Never ask** (block
+  sensitive and file drops on unapproved sites).
 - **Keyboard friendly** — every row is focusable; `Enter`/`Space` copies the value. `Esc` closes the
   editor, profile menu, then the tray, in that order.
-- **Profiles** — keep separate vaults for Self, family or clients. The rectangular profile
-  control in the header opens a menu to switch, update, delete, export or import a profile.
-- **Plan glow** — the circular account button shows Free with a mint ring and Pro with an
-  animated rainbow ring. The old FREE/PRO badge is gone; the plan is announced in the tooltip
-  and accessible label.
+- **Profiles** — keep separate vaults for Self, family or clients. The compact profile icon in the
+  header opens a menu to switch, update, delete, export or import a profile.
+- **Plan state** — the circular account button keeps the animated rainbow ring for Pro. Free and
+  guest states stay neutral, and the plan is announced in the tooltip and accessible label.
 - **Categories and recency** — most-used fields first, then A–Z; previously pinned fields stay on
   top. Categories stay one tap away as pills.
 - **Multi-field editor** — each **Add field** row saves its own label + value, so one trip through
@@ -43,8 +46,9 @@ download-only.
   referral codes, the one-time Pro purchase and bug reports. These actions run only when started
   by the user.
 - **Light / dark / auto** — follows the OS theme unless you pick one; the choice is remembered.
-- **Undo and auto-lock** — undo the last add, edit or delete; the vault locks itself after 5 minutes
-  of inactivity.
+- **Undo and auto-lock** — undo the last add, edit or delete; the vault locks itself after
+  10 minutes of inactivity by default. Account > Security sets the timeout from 1 to 120 minutes
+  or turns auto-lock off. The header lock icon stays available for an immediate manual lock.
 
 ## Install (unpacked)
 
@@ -53,7 +57,7 @@ download-only.
 3. Choose **Load unpacked** and select the `extension/` folder of this repository.
 4. Pin the Infotray icon, or press `Alt + I` on any normal web page.
 
-The extension has no build step: `extension/` is the shippable folder. Version 2.2.2 pins the
+The extension has no build step: `extension/` is the shippable folder. Version 2.2.3 pins the
 extension ID `plhfdejgildalnehgcmpiaoajooedgpc` with the manifest `key` so the Google OAuth
 redirect URI stays stable across installs.
 
@@ -64,15 +68,17 @@ redirect URI stays stable across installs.
 | Open / close tray | `Alt + I`, the toolbar icon, or the right-edge tab |
 | Unlock | Master password → **Unlock** |
 | Add fields | **+ New field** → fill one or more label/value pairs → **Save field** |
-| Fill a form | Drag a row onto a text input or file picker in the top frame or a same-origin iframe |
+| Fill a form | Drag a row onto a text input, or onto a visible upload control whose hidden/associated file input should receive the attachment |
 | Copy instead of drag | Focus a row, press `Enter` or `Space`, then paste (`Ctrl/Cmd + V`) |
-| Profiles | Rectangular profile control in the header → switch, update, delete, export or import |
+| Profiles | Compact profile icon in the header → switch, update, delete, export or import |
 | Update active profile | Avatar menu → **Update profile** (or the pencil on any profile row) |
 | Add a profile | Avatar menu → **+ Add profile** |
 | Back up one profile | Avatar menu → download icon on that profile's row |
 | Restore a profile | Avatar menu → upload icon on the target profile's row |
 | Whole-vault import | On the lock screen → **Import backup** |
-| Account, plan and support | The account sheet from the tray header |
+| Account, plan and support | Compact account button in the header opens the in-tray account sheet |
+| Auto-lock | Account > Security (signed in) or Local settings (signed out) |
+| Site approvals | Account > Site approvals (signed in) or Local settings (signed out) |
 | Lock now | Padlock icon in the tray header |
 
 ### Plans and limits
@@ -86,7 +92,7 @@ tray.
 | Saved fields | 10 (2 while signed out) | unlimited |
 | Drag-to-fill drops | 50 | unlimited |
 | File uploads | not available | up to 2.5 MB each |
-| AES-GCM, auto-lock, site confirmation | yes | yes |
+| AES-GCM, auto-lock, site approvals | yes | yes |
 | Encrypted backup | yes | yes |
 | Priority support / early builds | no | yes |
 
@@ -99,11 +105,14 @@ after the backend verifies the payment. There is no recurring billing.
 - Text inputs, textareas and `contenteditable` regions in the top frame and in same-origin
   iframes. Cross-origin iframe fill is disabled for security, so a hostile embedded frame cannot
   receive a relayed drag payload.
-- File inputs: drag a field that has an attachment; the file is attached to the input. File
-  uploads require Pro. Any drag that carries a file asks for site confirmation on that page load.
+- File inputs: drag a field that has an attachment; the file is attached to the input. When you
+  drop on a visible upload button, label or `aria-controls` trigger, Infotray resolves its hidden
+  or associated file input. Files with an empty MIME type are accepted and stored as
+  `application/octet-stream` on fill. File uploads require Pro.
 - Other control types (select, radio, checkbox, date) are deliberately not auto-filled.
-- The first password/email drop and any file drop on a site asks for confirmation; approve once per
-  page load.
+- Sensitive and file drops follow the Site approvals setting: **Ask every time** prompts once per
+  site on each page load (default), **Auto-trust** fills without a prompt, and **Never ask** blocks
+  sensitive and file drops on unapproved sites. Non-sensitive text drops are unaffected.
 
 ## Security model
 
@@ -116,8 +125,9 @@ after the backend verifies the payment. There is no recurring billing.
   device envelope. It never leaves the browser profile, so a stolen `chrome.storage.local` blob or
   exported file cannot be decrypted with the password alone.
 - **Key lifetime:** the derived key is written to `chrome.storage.session` with access limited to
-  trusted extension contexts; it is cleared on lock, on manual lock, after 5 minutes of inactivity,
-  and when the browser session ends.
+  trusted extension contexts; it is cleared on lock, on manual lock, after the configured
+  auto-lock timeout (10 minutes by default, adjustable from 1 to 120 minutes or off), and when the
+  browser session ends.
 - **Portable backups:** profile and whole-vault exports contain only the password envelope, so they
   can be restored on another device. They are deliberately not device-bound.
 - **Local vault, explicit network actions:** the vault and fill engine make no network requests and
@@ -139,9 +149,9 @@ after the backend verifies the payment. There is no recurring billing.
   results; they cannot request, export or import vault data.
 - **UI isolation:** the tray lives in a closed shadow root with `all: initial` reset, so host page
   CSS cannot leak in and vault text cannot leak out through the DOM.
-- **Domain locks:** legacy per-field domain locks are still enforced at drag time. Independently,
-  the first credential or file drop on a new site asks for confirmation; approval lasts until
-  reload.
+- **Domain locks and site approvals:** legacy per-field domain locks are still enforced at drag
+  time. Independently, the first credential or file drop on a site follows the Site approvals
+  setting; in the default **Ask every time** mode, approval lasts until the page reloads.
 - **No stored password:** the master password is never written to disk, and no password verifier is
   stored. Unlock succeeds only if AES-GCM authentication of the vault succeeds.
 
@@ -198,17 +208,17 @@ those actions; it never sends vault contents. The website is download-only.
 | `extension/config.js` | Public backend URL, Google OAuth client ID and version |
 | `extension/liquid-glass.js` | Vendored liquid-glass refraction engine |
 | `extension/manifest.json` | MV3 manifest, pinned key, icons, permissions, `Alt+I` command |
-| `dist/` | Upload-ready release ZIPs, including `infotray-2.2.2.zip` |
+| `dist/` | Upload-ready release ZIPs, including `infotray-2.2.3.zip` |
 | `store/` | Listing copy and 1280×800 screenshots |
 
 ## Packaging for the store
 
-The 2.2.2 upload bundle is produced from the `extension/` folder so `manifest.json` is at the ZIP
+The 2.2.3 upload bundle is produced from the `extension/` folder so `manifest.json` is at the ZIP
 root:
 
 ```powershell
 $src = "extension"
-$zip = "dist\infotray-2.2.2.zip"
+$zip = "dist\infotray-2.2.3.zip"
 Add-Type -AssemblyName System.IO.Compression
 $files = @("manifest.json","config.js","background.js","content.js","liquid-glass.js",
            "icons/icon16.png","icons/icon48.png","icons/icon128.png")
@@ -220,18 +230,18 @@ foreach ($rel in $files) {
   try { $in.CopyTo($out) } finally { $in.Dispose(); $out.Dispose() }
 }
 $za.Dispose(); $fs.Dispose()
-Get-FileHash .\dist\infotray-2.2.2.zip -Algorithm SHA256
+Get-FileHash .\dist\infotray-2.2.3.zip -Algorithm SHA256
 ```
 
 The archive contains `manifest.json` at its root, as both Chrome Web Store and Edge Add-ons expect.
 
-Current 2.2.2 artifact:
+Current 2.2.3 artifact:
 
 | Value | Result |
 |---|---|
-| File | `dist/infotray-2.2.2.zip` |
-| Exact size | 87,668 bytes |
-| SHA-256 | `19FE20F99BEE3B4B1765427CFBC9F2EE4AD7FAC84021F13F57502DFDCC8D04C1` |
+| File | `dist/infotray-2.2.3.zip` |
+| Exact size | 91,774 bytes |
+| SHA-256 | `82B731BAF525E995A79B722AA8304EFFA05FB642C47E57AAF3C22B033AB079E7` |
 | Entries | 8, including `manifest.json`, `config.js`, `background.js`, `content.js`, `liquid-glass.js` and the three icons |
 
 Release values are also recorded in the root release notes and `docs/VERSION-TRACKING.md`.
@@ -242,10 +252,11 @@ Store checklist:
 - [x] No remote code, no `eval`, no inline scripts
 - [x] Pinned extension ID and stable Google OAuth redirect URI
 - [x] Permissions limited to `storage`, `identity` and the Infotray backend host
-- [x] Encrypted storage, memory-only key, idle auto-lock
+- [x] Encrypted storage, memory-only key, idle auto-lock (10 minutes by default; 1–120 or off)
 - [x] Device-bound vault key in IndexedDB; portable password-only backups
-- [x] First-credential and file-drop site confirmation
+- [x] First-credential and file-drop site approval (Ask every time / Auto-trust / Never ask)
 - [x] Same-origin iframe fill only; cross-origin frames are rejected before fill
+- [x] Hidden/associated file inputs resolve for drag-drop; empty-MIME files accepted
 - [x] Vault read/write/export/import actions are top-frame only
 - [x] Five-minute plan refresh TTL with cached-plan fallback
 - [x] 12 MB serialized vault cap enforced before encryption
@@ -253,6 +264,33 @@ Store checklist:
 - [x] Website is download-only
 
 ## Changelog
+
+### Infotray 2.2.3 — 14 December 2026
+
+Interface and local-settings release. The vault format, cryptography, permissions, host permissions,
+network behavior and pinned extension ID are unchanged.
+
+- **Compact header and account sheet.** The profile control is now a small icon in the header,
+  ordered theme → profile → undo → lock → account → close. The account sheet is a compact,
+  neutral, square-cornered in-tray panel with a hero, plan line, usage stats, Preferences,
+  Security, Site approvals, Plan and Support sections. Signed-out users get a **Local settings**
+  view for Appearance, Security, Site approvals and settings import/export.
+- **Configurable auto-lock.** The default idle timeout is now 10 minutes. Account > Security has an
+  On/Off switch and a 1–120 minute field with Save; turning auto-lock off leaves the header lock
+  icon for manual locking. Lock-screen copy, the auto-lock toast and the idle timer follow the
+  setting.
+- **Site approvals.** Account > Site approvals offers **Ask every time** (default: one prompt per
+  site per page load for sensitive or file drops), **Auto-trust** (no prompt) and **Never ask**
+  (blocks sensitive and file drops on unapproved sites).
+- **File-drop hardenings.** A drop on a visible upload button, label, `aria-controls` trigger or
+  nearby form now resolves the hidden or associated `input[type=file]` instead of failing. Files
+  with an empty MIME type are accepted, stored and filled as `application/octet-stream`. A file
+  payload aimed at a text field reports `file-target-required` instead of writing an empty value.
+- **Settings portability.** Theme, auto-lock, site approvals and categories can be exported and
+  imported as local settings. Vault contents are never included.
+- Preserved from 2.2.2: same-origin iframe-only fill, top-frame-only vault actions, 12 MB serialized
+  vault cap, five-minute plan refresh with cached fallback, and explicit account actions.
+- Rebuilt the release package as `infotray-2.2.3.zip` with `manifest.json` at the ZIP root.
 
 ### Infotray 2.2.2 — 11 December 2026
 
@@ -379,7 +417,8 @@ COPYING THIS EXTENSION'S FUNCTIONALITIES, CODE, DESIGN, AND IDEA ARE STRICTLY RE
 - The vault has no cloud sync; move data with an encrypted backup.
 - The local vault is bound to this browser profile. If the extension's IndexedDB (device key) is
   cleared, restore a portable backup; the password alone cannot open the old local blob.
-- Site confirmation is per page load, not a persistent allowlist.
+- Site approvals default to one prompt per site per page load. Auto-trust is intentionally
+  permissive when selected; Never ask blocks sensitive and file drops on unapproved sites.
 - Drag-to-fill intentionally supports text and file inputs only. It runs in the top frame and
   same-origin iframes; cross-origin iframe forms must be opened directly.
 - A vault save or backup import over 12 MB serialized is rejected, even if the browser has room.

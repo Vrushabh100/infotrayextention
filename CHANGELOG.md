@@ -2,6 +2,29 @@
 
 All notable changes to Infotray. The extension version is the manifest version.
 
+## Infotray 2.2.3 — 14 December 2026
+
+Interface and local-settings release. The vault format, cryptography, permissions, host permissions,
+network behavior and pinned extension ID are unchanged.
+
+- Redesigned the tray header and account sheet. The profile control is a compact icon (theme →
+  profile → undo → lock → account → close). The account sheet is a compact neutral panel with
+  hero, plan, usage, Preferences, Security, Site approvals, Plan and Support sections; signed-out
+  users can open a dedicated Local settings view.
+- Auto-lock now defaults to 10 minutes and is configurable. Account > Security has an On/Off
+  switch and a 1–120 minute field with Save. Turning it off leaves the header lock icon for manual
+  locking; lock-screen copy and toasts follow the setting.
+- Added Site approvals: **Ask every time** (default; one prompt per site per page load), **Auto-trust**
+  (no prompt) and **Never ask** (blocks sensitive and file drops on unapproved sites).
+- File drag-drop now resolves hidden or associated file inputs behind visible upload buttons,
+  labels, `aria-controls` triggers and nearby forms. Empty-MIME files are accepted and filled as
+  `application/octet-stream`. A file payload aimed at a text input reports `file-target-required`.
+- Local settings can be exported and imported (theme, auto-lock, site approvals, categories) without
+  exporting vault contents.
+- Preserved from 2.2.2: same-origin iframe-only fill, top-frame-only vault actions, file-drop site
+  approval, five-minute plan refresh with cached fallback, and the 12 MB serialized vault cap.
+- Rebuilt the release package as `infotray-2.2.3.zip` with `manifest.json` at the ZIP root.
+
 ## Infotray 2.2.2 — 11 December 2026
 
 Security hardening release. The vault format, cryptography, permissions, host permissions and
