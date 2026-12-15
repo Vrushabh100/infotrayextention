@@ -1599,6 +1599,11 @@
             return;
         }
 
+        if (IS_TOP && (message.type === 'it_vault_updated' || message.action === 'it_vault_updated')) {
+            if (ui) ui.onVaultUpdated(message);
+            return;
+        }
+
         if (message.action === 'it_drag_start') {
             if (!SAME_ORIGIN_TOP) return;
             agent.onDragStart(message.session);
@@ -1875,6 +1880,14 @@
         .lock-mini svg { width: 12px; height: 12px; }
         .lock-mini:hover { background: var(--field-hover); color: var(--fg); opacity: 1; }
         .lock-mini:disabled { opacity: 0.3; cursor: default; }
+
+        .refresh-mini {
+            width: 22px;
+            height: 22px;
+            flex: 0 0 auto;
+            border-radius: 7px;
+        }
+        .refresh-mini svg { width: 12px; height: 12px; }
 
         .profile-btn {
             width: 22px;
@@ -3637,6 +3650,7 @@
                         <button type="button" class="icon-btn" id="it-theme" title="Toggle light / dark" aria-label="Toggle theme"></button>
                         <button type="button" class="profile-btn" id="it-profile-btn" title="Profiles" aria-label="Profiles" data-ico="profiles"></button>
                         <button type="button" class="icon-btn" id="it-undo" title="Undo" aria-label="Undo" data-ico="undo" disabled></button>
+                        <button type="button" class="icon-btn refresh-mini" id="it-refresh" title="Refresh vault" aria-label="Refresh vault" data-ico="refresh" disabled></button>
                         <button type="button" class="lock-mini" id="it-lock" title="Lock vault" aria-label="Lock vault" data-ico="lock"></button>
                         <button type="button" class="account-btn" id="it-account-btn" title="Account — Guest" aria-label="Account — Guest" aria-expanded="false" data-plan="guest">
                             <span class="account-btn-face" id="it-account-face" data-ico="account" aria-hidden="true"></span>
@@ -3773,6 +3787,13 @@
     }
 
     let vault = null;
+    let vaultUpdatedAt = null;
+    let vaultSyncPending = false;
+    let vaultRefreshBusy = false;
+    let vaultSaveInFlight = 0;
+    let vaultDeferredUpdatedAt = null;
+    let vaultStaleRefreshTimer = null;
+    let autoLockBusy = false;
     let activeProfileId = null;
     let savedActiveProfileId = null;
     let currentTab = 'all';
@@ -3795,9 +3816,14 @@
     const approvedDropHosts = new Set();
     let dropPromptOpen = false;
 
-    let modalResolver = null;
-    let modalMode = 'confirm';
-    let modalReturnFocus = null;
+        let modalResolver = null;
+        let modalMode = 'confirm';
+        let modalReturnFocus = null;
+
+        let authFocusLocked = false;
+        let authFocusField = null;
+        let authFocusTimerIds = [];
+        let authFocusIntervalId = null;
 
     function initUI() {
         const mounted = mountUI();
@@ -3850,6 +3876,7 @@
         const settingsImportFile = byId('it-settings-import-file');
 
         const undoButton = byId('it-undo');
+        const refreshButton = byId('it-refresh');
         const lockButton = byId('it-lock');
         const minimizeButton = byId('it-minimize');
 
@@ -4396,6 +4423,8 @@
             const isAuth = view === 'auth';
             const isEditor = view === 'editor';
 
+            if (!isAuth) releaseAuthFocus();
+
             authView.classList.toggle('active', isAuth);
             vaultChrome.style.display = view === 'vault' ? 'flex' : 'none';
             editorView.classList.toggle('active', isEditor);
@@ -4404,6 +4433,7 @@
 
             profileButton.hidden = !vault || isAuth;
             lockButton.disabled = !vault;
+            updateRefreshButton();
             if (isAuth) closeProfileMenu();
 
             if (view === 'vault') {
@@ -4450,6 +4480,10 @@
 
         function openModal(options) {
             if (modalResolver) closeModal(null);
+
+            // The modal owns focus while it is open (backup password prompts,
+            // confirmations). Never let the auth focus lock fight it.
+            releaseAuthFocus();
 
             const focused = shadow.activeElement;
             modalReturnFocus = focused && focused !== shadow.body ? focused : null;
@@ -4582,23 +4616,143 @@
             }
         }
 
-        function autoLock() {
-            if (!vault || !autoLockEnabled) return;
-            const hadDraft = editorView.classList.contains('active');
-            send({ action: 'vault_lock' }).catch(() => {});
-            lockUI(false);
-            showToast(hadDraft
-                ? 'Vault locked. Unsaved changes were discarded.'
-                : 'Vault locked after ' + autoLockLabel() + ' of inactivity.', 'info');
+        async function autoLock() {
+            if (!vault || !autoLockEnabled || autoLockBusy) return false;
+
+            autoLockBusy = true;
+            let draftSaved = null;
+
+            try {
+                if (editorView.classList.contains('active') && editorHasDraft()) {
+                    draftSaved = await saveEditor({ autoLockDraft: true });
+                    if (!vault) return false;
+                }
+
+                await send({ action: 'vault_lock' }).catch(() => {});
+                lockUI(false);
+
+                if (draftSaved === false) {
+                    showToast('Draft could not be saved. Vault locked.', 'error');
+                } else if (draftSaved === true) {
+                    showToast('Draft saved. Vault locked after ' + autoLockLabel() + ' of inactivity.', 'info');
+                } else {
+                    showToast('Vault locked after ' + autoLockLabel() + ' of inactivity.', 'info');
+                }
+                return true;
+            } finally {
+                autoLockBusy = false;
+            }
         }
 
         /* -------------------------------------------------------------- */
         /* auth                                                           */
         /* -------------------------------------------------------------- */
 
+        /* Some pages (ChatGPT) move focus to their own composer from
+           document-level pointer, key and focus handlers. A closed shadow
+           root hides our fields from those handlers but cannot stop them from
+           focusing the page, so the auth view owns focus while it is open. */
+
+        function authFocusActive() {
+            return isOpen
+                && authView.classList.contains('active')
+                && (authMode === 'locked' || authMode === 'setup')
+                && !authBusy;
+        }
+
+        function authEventInsideHost(event) {
+            if (!event) return false;
+            if (event.target === mounted.host) return true;
+            try {
+                const path = typeof event.composedPath === 'function' ? event.composedPath() : null;
+                if (path && path.indexOf(mounted.host) !== -1) return true;
+            } catch (_) {
+                /* ignore */
+            }
+            return false;
+        }
+
+        function authFocusInsideExtension() {
+            if (document.activeElement === mounted.host) return true;
+            try {
+                const active = shadow.activeElement;
+                return !!active && active !== shadow.body;
+            } catch (_) {
+                return false;
+            }
+        }
+
+        function authFocusTarget() {
+            if (authFocusField === authConfirm
+                && authMode === 'setup'
+                && authConfirmGroup
+                && !authConfirmGroup.hidden) {
+                return authConfirm;
+            }
+            return authPass;
+        }
+
+        function clearAuthFocusTimers() {
+            authFocusTimerIds.forEach((id) => clearTimeout(id));
+            authFocusTimerIds = [];
+            if (authFocusIntervalId != null) {
+                clearInterval(authFocusIntervalId);
+                authFocusIntervalId = null;
+            }
+        }
+
+        function focusAuthTarget(force) {
+            const target = authFocusTarget();
+            if (!target || !target.isConnected) return;
+            if (!force && authFocusInsideExtension()) return;
+            try {
+                target.focus({ preventScroll: true });
+            } catch (_) {
+                try { target.focus(); } catch (_) { /* ignore */ }
+            }
+        }
+
+        function refocusAuthIfStolen() {
+            if (!authFocusLocked || !authFocusActive()) return;
+            if (!modal.hidden) {
+                releaseAuthFocus();
+                return;
+            }
+            if (authFocusInsideExtension()) return;
+            focusAuthTarget(true);
+        }
+
+        function scheduleAuthFocus(delays) {
+            delays.forEach((delay) => {
+                const id = setTimeout(() => {
+                    authFocusTimerIds = authFocusTimerIds.filter((timer) => timer !== id);
+                    refocusAuthIfStolen();
+                }, delay);
+                authFocusTimerIds.push(id);
+            });
+        }
+
+        function lockAuthFocus(field) {
+            if (!authFocusActive()) return;
+            if (field === authPass || field === authConfirm) authFocusField = field;
+            authFocusLocked = true;
+            focusAuthTarget(true);
+            scheduleAuthFocus([0, 40, 120, 300, 600]);
+            if (authFocusIntervalId == null) {
+                authFocusIntervalId = setInterval(refocusAuthIfStolen, 125);
+            }
+        }
+
+        function releaseAuthFocus() {
+            authFocusLocked = false;
+            authFocusField = null;
+            clearAuthFocusTimers();
+        }
+
         async function showAuth(mode) {
             authMode = mode;
             authBusy = false;
+            authFocusField = authPass;
 
             authConfirmGroup.hidden = mode !== 'setup';
             authConfirm.value = '';
@@ -4631,7 +4785,7 @@
             }
 
             if (isOpen) {
-                setTimeout(() => authPass.focus(), 40);
+                lockAuthFocus(authPass);
             }
         }
 
@@ -4698,7 +4852,10 @@
                         return;
                     }
 
-                    setVault(response && response.vault ? response.vault : initialVault);
+                    setVault(
+                        response && response.vault ? response.vault : initialVault,
+                        response && response.updatedAt
+                    );
                     setView('vault');
                     touchActivity();
                     showToast(imported.length ? 'Vault encrypted and imported.' : 'Encrypted vault created.', 'success');
@@ -4715,7 +4872,7 @@
                         return;
                     }
 
-                    setVault(response && response.vault);
+                    setVault(response && response.vault, response && response.updatedAt);
                     setView('vault');
                     touchActivity();
                     showToast('Vault unlocked.', 'success');
@@ -4729,6 +4886,12 @@
                 authBusy = false;
                 authSubmit.disabled = false;
                 authSubmit.textContent = authMode === 'setup' ? 'Create encrypted vault' : 'Unlock';
+
+                // A failed attempt leaves the auth view open. Re-arm the local
+                // lock and return focus to the password field for the retry.
+                if (authView.classList.contains('active') && !vault) {
+                    lockAuthFocus(authFocusField || authPass);
+                }
             }
         }
 
@@ -4745,7 +4908,7 @@
                 if (status.unlocked) {
                     const response = await send({ action: 'vault_get' });
                     if (response && response.ok) {
-                        setVault(response.vault);
+                        setVault(response.vault, response.updatedAt);
                         setView('vault');
                         touchActivity();
                         return;
@@ -4765,6 +4928,13 @@
 
         function lockUI(notifyBackground) {
             vault = null;
+            vaultUpdatedAt = null;
+            vaultSyncPending = false;
+            vaultDeferredUpdatedAt = null;
+            if (vaultStaleRefreshTimer) {
+                clearTimeout(vaultStaleRefreshTimer);
+                vaultStaleRefreshTimer = null;
+            }
             activeProfileId = null;
             undoStack = [];
             editingIndex = -1;
@@ -4783,6 +4953,13 @@
         function onLocked() {
             if (!vault && authMode === 'locked') return;
             vault = null;
+            vaultUpdatedAt = null;
+            vaultSyncPending = false;
+            vaultDeferredUpdatedAt = null;
+            if (vaultStaleRefreshTimer) {
+                clearTimeout(vaultStaleRefreshTimer);
+                vaultStaleRefreshTimer = null;
+            }
             activeProfileId = null;
             undoStack = [];
             editingIndex = -1;
@@ -4798,8 +4975,12 @@
         /* vault state                                                    */
         /* -------------------------------------------------------------- */
 
-        function setVault(raw) {
+        function setVault(raw, updatedAt) {
+            const stamp = Number(updatedAt);
+            vaultUpdatedAt = updatedAt != null && Number.isFinite(stamp) ? stamp : null;
             vault = normalizeVault(raw);
+            vaultSyncPending = false;
+            vaultDeferredUpdatedAt = null;
 
             if (savedActiveProfileId && vault.profiles.some((profile) => profile.id === savedActiveProfileId)) {
                 activeProfileId = savedActiveProfileId;
@@ -4809,6 +4990,7 @@
 
             undoStack = [];
             updateUndoButton();
+            updateRefreshButton();
             renderProfiles();
             renderVault();
         }
@@ -4825,12 +5007,28 @@
             if (!vault) return false;
 
             const snapshot = JSON.parse(JSON.stringify(vault));
+            vaultSaveInFlight += 1;
 
             try {
-                const response = await send({ action: 'vault_save', vault: snapshot });
+                const response = await send({
+                    action: 'vault_save',
+                    vault: snapshot,
+                    expectedUpdatedAt: vaultUpdatedAt
+                });
                 if (response && response.ok) {
+                    const stamp = Number(response.updatedAt);
+                    if (response.updatedAt != null && Number.isFinite(stamp)) {
+                        vaultUpdatedAt = stamp;
+                    }
+                    scheduleDeferredVaultRefresh();
                     touchActivity();
                     return true;
+                }
+                if (response && response.error === 'STALE_VAULT') {
+                    vaultDeferredUpdatedAt = null;
+                    showToast('Vault changed in another tab. Latest vault will be loaded; your last change was not saved.', 'error');
+                    scheduleStaleVaultRefresh();
+                    return false;
                 }
                 if (response && response.error === 'LOCKED') {
                     lockUI(false);
@@ -4846,6 +5044,121 @@
             } catch (_) {
                 showToast('Could not save the vault.', 'error');
                 return false;
+            } finally {
+                vaultSaveInFlight = Math.max(0, vaultSaveInFlight - 1);
+            }
+        }
+
+        function scheduleStaleVaultRefresh() {
+            if (vaultStaleRefreshTimer) return;
+            vaultStaleRefreshTimer = setTimeout(() => {
+                vaultStaleRefreshTimer = null;
+                if (!vault) return;
+                void refreshVaultFromBackground('stale', { notify: false, force: true });
+            }, 0);
+        }
+
+        function scheduleDeferredVaultRefresh() {
+            const deferred = vaultDeferredUpdatedAt;
+            if (deferred == null) return;
+            if (!vault || vaultUpdatedAt == null || deferred <= vaultUpdatedAt) {
+                vaultDeferredUpdatedAt = null;
+                return;
+            }
+            setTimeout(() => {
+                if (!vault || vaultUpdatedAt == null) {
+                    vaultDeferredUpdatedAt = null;
+                    return;
+                }
+                if (vaultDeferredUpdatedAt == null || vaultDeferredUpdatedAt <= vaultUpdatedAt) return;
+                vaultDeferredUpdatedAt = null;
+                void refreshVaultFromBackground('other-tab', { notify: false });
+            }, 0);
+        }
+
+        function updateRefreshButton() {
+            if (!refreshButton) return;
+            refreshButton.disabled = !vault;
+            refreshButton.classList.toggle('on', !!vaultSyncPending);
+            refreshButton.title = vaultSyncPending ? 'Vault changed in another tab — refresh' : 'Refresh vault';
+            refreshButton.setAttribute(
+                'aria-label',
+                vaultSyncPending ? 'Vault changed in another tab — refresh' : 'Refresh vault'
+            );
+        }
+
+        async function refreshVaultFromBackground(reason, options) {
+            const opts = options && typeof options === 'object' ? options : {};
+            const notify = opts.notify !== false;
+            const force = opts.force === true;
+
+            if (!vault) return false;
+
+            if (!force && editorView.classList.contains('active')) {
+                vaultSyncPending = true;
+                updateRefreshButton();
+                showToast('Vault changed in another tab. Save/close and refresh.', 'info');
+                return false;
+            }
+
+            if (vaultRefreshBusy) return false;
+            vaultRefreshBusy = true;
+            updateRefreshButton();
+
+            try {
+                const response = await send({ action: 'vault_get' });
+                if (!vault) return false;
+
+                if (response && response.ok) {
+                    if (editorView.classList.contains('active') && !force) {
+                        vaultSyncPending = true;
+                        updateRefreshButton();
+                        showToast('Vault changed in another tab. Save/close and refresh.', 'info');
+                        return false;
+                    }
+
+                    const stamp = Number(response.updatedAt);
+                    if (response.updatedAt != null
+                        && Number.isFinite(stamp)
+                        && vaultUpdatedAt != null
+                        && stamp < vaultUpdatedAt) {
+                        return true;
+                    }
+
+                    const wasEditing = editorView.classList.contains('active');
+                    const deferredBefore = vaultDeferredUpdatedAt;
+                    setVault(response.vault, response.updatedAt);
+                    if (deferredBefore != null
+                        && vaultUpdatedAt != null
+                        && deferredBefore > vaultUpdatedAt) {
+                        vaultDeferredUpdatedAt = deferredBefore;
+                    }
+                    if (wasEditing && force) closeEditor();
+                    vaultSyncPending = false;
+                    updateRefreshButton();
+                    if (notify && reason === 'manual') {
+                        showToast('Vault refreshed.', 'success');
+                    }
+                    void accountRefreshUsage();
+                    if (accountSignedIn()) void accountRefreshStatus();
+                    return true;
+                }
+
+                if (response && (response.error === 'LOCKED' || response.error === 'DEVICE_KEY_MISSING')) {
+                    lockUI(false);
+                    if (notify) showToast('Vault locked. Unlock to refresh.', 'error');
+                    return false;
+                }
+
+                if (notify) showToast('Could not refresh the vault.', 'error');
+                return false;
+            } catch (_) {
+                if (notify) showToast('Could not refresh the vault.', 'error');
+                return false;
+            } finally {
+                vaultRefreshBusy = false;
+                updateRefreshButton();
+                scheduleDeferredVaultRefresh();
             }
         }
 
@@ -5747,6 +6060,22 @@
             renderVault();
         }
 
+        function editorHasDraft() {
+            const pairs = pairsContainer.querySelectorAll('.it-pair');
+            for (let i = 0; i < pairs.length; i += 1) {
+                const pair = pairs[i];
+                const label = pair.querySelector('.pair-label');
+                const value = pair.querySelector('.pair-value');
+                const state = pairFileStates.get(pair);
+                if ((label && label.value.trim())
+                    || (value && value.value.trim())
+                    || (state && state.file)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
         function updatePairRemoveButtons() {
             const pairs = pairsContainer.querySelectorAll('.it-pair');
             pairs.forEach((pair) => {
@@ -6013,11 +6342,14 @@
             first.label.focus();
         }
 
-        async function saveEditor() {
-            if (!vault) return;
+        async function saveEditor(options) {
+            const opts = options && typeof options === 'object' ? options : {};
+            const autoLockDraft = opts.autoLockDraft === true;
+
+            if (!vault) return false;
 
             const profile = activeProfile();
-            if (!profile) return;
+            if (!profile) return false;
 
             showEditorError('');
 
@@ -6033,7 +6365,7 @@
             });
             if (readingFile) {
                 showEditorError('Wait for the attached file to finish loading.');
-                return;
+                return false;
             }
 
             const read = (pair) => {
@@ -6054,7 +6386,7 @@
 
             if (fresh.length && totalFieldCount() + fresh.length > fieldLimit()) {
                 blockNewFields();
-                return;
+                return false;
             }
 
             const previousItem = editing ? profile.items[editingIndex] : null;
@@ -6066,18 +6398,18 @@
 
             if (addsOrReplacesFile && !accountPro()) {
                 accountOpen('plans', 'File uploads are a Pro feature.');
-                return;
+                return false;
             }
 
             if (addsNewFile && totalAttachmentCount() > attachmentLimit()) {
                 showToast('You can attach up to ' + attachmentLimit() + ' files.', 'error');
-                return;
+                return false;
             }
 
             if (editing && !primary.label) {
                 showEditorError('Label is required.');
                 if (pairs[0]) pairs[0].label.focus();
-                return;
+                return false;
             }
 
             for (let i = 0; i < fresh.length; i += 1) {
@@ -6085,32 +6417,32 @@
                     showEditorError('Every field needs a label, and a value or a file.');
                     const node = pairs[(editing ? i + 1 : i)].label;
                     if (node) node.focus();
-                    return;
+                    return false;
                 }
                 if (!fresh[i].value.trim() && !fresh[i].file) {
                     showEditorError('Every field needs a label, and a value or a file.');
                     const node = pairs[(editing ? i + 1 : i)].value;
                     if (node) node.focus();
-                    return;
+                    return false;
                 }
             }
 
             if (!editing && !fresh.length) {
                 showEditorError('Add a label and a value first.');
                 if (pairs[0]) pairs[0].label.focus();
-                return;
+                return false;
             }
 
             if (!editing && fresh.length === 1) {
                 if (!fresh[0].label) {
                     showEditorError('Label is required.');
                     if (pairs[0]) pairs[0].label.focus();
-                    return;
+                    return false;
                 }
                 if (!fresh[0].value.trim() && !fresh[0].file) {
                     showEditorError('Value is required.');
                     if (pairs[0]) pairs[0].value.focus();
-                    return;
+                    return false;
                 }
             }
 
@@ -6137,7 +6469,7 @@
                     undoStack.pop();
                     updateUndoButton();
                     showEditorError('That field could not be saved.');
-                    return;
+                    return false;
                 }
 
                 stored.id = previous.id;
@@ -6180,7 +6512,7 @@
                 undoStack.pop();
                 updateUndoButton();
                 showEditorError('Nothing to save.');
-                return;
+                return false;
             }
 
             const saved = await persistVault();
@@ -6188,14 +6520,17 @@
                 undoStack.pop();
                 updateUndoButton();
                 if (vault) restoreVaultSnapshot(snapshot, activeProfileId);
-                return;
+                return false;
             }
 
             editingIndex = -1;
             setView('vault');
             renderVault();
             accountRender();
-            showToast(savedCount === 1 ? 'Field saved.' : savedCount + ' fields saved.', 'success');
+            if (!autoLockDraft) {
+                showToast(savedCount === 1 ? 'Field saved.' : savedCount + ' fields saved.', 'success');
+            }
+            return true;
         }
 
         async function deleteItem(index) {
@@ -6624,7 +6959,7 @@
                 }
                 if (!vault) return;
 
-                setVault(response.vault);
+                setVault(response.vault, response.updatedAt);
                 setView('vault');
                 touchActivity();
                 showToast('Encrypted backup imported.', 'success');
@@ -8632,7 +8967,7 @@
                             return;
                         }
 
-                        setVault(response.vault);
+                        setVault(response.vault, response.updatedAt);
                         setView('vault');
                         touchActivity();
                         applied.push('fields');
@@ -8714,14 +9049,19 @@
             pill.classList.toggle('hidden', isOpen);
 
             if (isOpen) {
+                if (authView.classList.contains('active')) lockAuthFocus(authFocusField || authPass);
                 touchActivity();
                 buildGlass();
                 setTimeout(() => {
                     if (accountSheetOpen) return;
-                    if (authView.classList.contains('active')) authPass.focus();
-                    else if (!editorView.classList.contains('active')) tray.focus({ preventScroll: true });
+                    if (authView.classList.contains('active')) {
+                        if (authFocusLocked && authFocusActive()) focusAuthTarget(false);
+                    } else if (!editorView.classList.contains('active')) {
+                        tray.focus({ preventScroll: true });
+                    }
                 }, 380);
             } else {
+                releaseAuthFocus();
                 cancelDrag();
                 closeProfileMenu();
                 closeAccountSheet(true);
@@ -8769,6 +9109,11 @@
             if (event.button !== 0) return;
 
             if (isTypingField(event.target)) {
+                if (event.target === authPass || event.target === authConfirm) {
+                    lockAuthFocus(event.target);
+                } else {
+                    releaseAuthFocus();
+                }
                 if (shadow.activeElement !== event.target) {
                     try { event.target.focus({ preventScroll: true }); } catch (_) { /* ignore */ }
                 }
@@ -8777,12 +9122,104 @@
 
             if (!authView.classList.contains('active')) return;
 
+            // A press on Unlock, Import or any other tray control must release
+            // the lock so the control's own click/focus behaviour can run.
+            releaseAuthFocus();
+
             const rect = authPass.getBoundingClientRect();
             if (event.clientX < rect.left || event.clientX > rect.right) return;
             if (event.clientY < rect.top || event.clientY > rect.bottom) return;
             if (shadow.activeElement === authPass) return;
 
             try { authPass.focus({ preventScroll: true }); } catch (_) { /* ignore */ }
+            lockAuthFocus(authPass);
+        }, true);
+
+        /* A page can steal focus while the user is typing. Recover within the
+           auth view only; focus that is still inside the tray (Tab, Unlock,
+           modal) is left alone. */
+        ['pointerup', 'click'].forEach((type) => {
+            window.addEventListener(type, (event) => {
+                if (!authFocusLocked || !authFocusActive()) return;
+                let hit = null;
+                try { hit = shadow.elementFromPoint(event.clientX, event.clientY); } catch (_) { /* ignore */ }
+                if (hit !== authPass && hit !== authConfirm) return;
+                authFocusField = hit;
+                scheduleAuthFocus([0, 30, 100]);
+            }, true);
+
+            // Bubble runs after page-level click handlers have tried to focus
+            // their composer. Restore the password field before the next key
+            // event can be delivered to the page.
+            window.addEventListener(type, (event) => {
+                if (!authFocusLocked || !authFocusActive()) return;
+                let hit = null;
+                try { hit = shadow.elementFromPoint(event.clientX, event.clientY); } catch (_) { /* ignore */ }
+                if (hit !== authPass && hit !== authConfirm) return;
+                authFocusField = hit;
+                focusAuthTarget(true);
+                scheduleAuthFocus([0, 30, 100]);
+            }, false);
+        });
+
+        window.addEventListener('focusin', (event) => {
+            if (authEventInsideHost(event)) {
+                const active = shadow.activeElement;
+                if (active === authPass || active === authConfirm) {
+                    authFocusField = active;
+                    if (!authFocusLocked && authFocusActive()) lockAuthFocus(active);
+                } else if (authFocusLocked && isTypingField(active)) {
+                    // The modal or another input owns focus; do not steal it.
+                    releaseAuthFocus();
+                }
+                if (authFocusLocked && authFocusActive()) event.stopImmediatePropagation();
+                return;
+            }
+
+            if (!authFocusLocked || !authFocusActive()) return;
+            scheduleAuthFocus([0, 20, 80]);
+        }, true);
+
+        window.addEventListener('keydown', (event) => {
+            if (!authFocusLocked || !authFocusActive()) return;
+
+            if (!authEventInsideHost(event)) {
+                // Focus was stolen (ChatGPT composer). Swallow this key so it
+                // cannot land in the page, then put focus back in the tray.
+                event.preventDefault();
+                event.stopImmediatePropagation();
+                focusAuthTarget(true);
+                scheduleAuthFocus([0, 40, 120]);
+                return;
+            }
+
+            // The modal has its own prompt/confirm handlers and focus trap.
+            if (!modal.hidden) return;
+
+            const key = event.key;
+            if (key === 'Escape') return;
+            if (key === 'Tab') {
+                // Keep the page from redirecting Tab; the browser still moves
+                // focus to the next control inside the tray.
+                event.stopImmediatePropagation();
+                return;
+            }
+
+            event.stopImmediatePropagation();
+
+            const active = shadow.activeElement;
+            if (key === 'Enter' && (active === authPass || active === authConfirm)) {
+                // The field-level Enter handlers never see this event because
+                // propagation is stopped above, so submit exactly once here.
+                event.preventDefault();
+                submitAuth();
+            }
+        }, true);
+
+        window.addEventListener('pointerdown', (event) => {
+            if (!authFocusLocked) return;
+            if (authEventInsideHost(event)) return;
+            releaseAuthFocus();
         }, true);
 
         wireTrayGeometry();
@@ -8812,6 +9249,33 @@
 
         minimizeButton.addEventListener('click', () => setOpen(false));
         themeButton.addEventListener('click', cycleTheme);
+
+        refreshButton.addEventListener('click', async () => {
+            if (!vault) {
+                showToast('Unlock the vault to refresh.', 'info');
+                return;
+            }
+            if (vaultRefreshBusy) return;
+
+            if (editorView.classList.contains('active')) {
+                const discard = await askConfirm(
+                    'Discard the unsaved changes in this editor and refresh the vault?',
+                    'Refresh vault'
+                );
+                if (!discard || !vault) return;
+            }
+
+            vaultSyncPending = false;
+            const refreshed = refreshVaultFromBackground('manual', { notify: true, force: true });
+            if (accountSignedIn()) void accountRefreshStatus();
+            await refreshed;
+        });
+
+        header.addEventListener('pointerdown', (event) => {
+            if (event.target !== refreshButton || vault) return;
+            showToast('Unlock the vault to refresh.', 'info');
+        }, true);
+
         lockButton.addEventListener('click', async () => {
             if (!vault) return;
             await send({ action: 'vault_lock' }).catch(() => {});
@@ -9006,6 +9470,36 @@
             toggle,
             onLocked,
             showFillResult,
+            onVaultUpdated(message) {
+                const stamp = Number(message && message.updatedAt);
+                if (!message || message.updatedAt == null || !Number.isFinite(stamp)) return;
+
+                if (vaultSaveInFlight > 0) {
+                    if (vaultUpdatedAt == null || stamp > vaultUpdatedAt) {
+                        vaultDeferredUpdatedAt = Math.max(vaultDeferredUpdatedAt || 0, stamp);
+                    }
+                    return;
+                }
+
+                if (!vault || authView.classList.contains('active')) return;
+                if (vaultUpdatedAt != null && stamp <= vaultUpdatedAt) return;
+
+                if (vaultRefreshBusy) {
+                    if (vaultUpdatedAt != null) {
+                        vaultDeferredUpdatedAt = Math.max(vaultDeferredUpdatedAt || 0, stamp);
+                    }
+                    return;
+                }
+
+                if (editorView.classList.contains('active')) {
+                    vaultSyncPending = true;
+                    updateRefreshButton();
+                    showToast('Vault changed in another tab. Save/close and refresh.', 'info');
+                    return;
+                }
+
+                void refreshVaultFromBackground('other-tab');
+            },
             onAccountUpdated() {
                 accountRefreshStatus();
                 accountRefreshUsage();
@@ -9087,8 +9581,25 @@
             }
             try {
                 chrome.storage.onChanged.addListener((changes, area) => {
-                    if (area !== 'local' || !changes || !changes[FILL_FEEDBACK_KEY]) return;
-                    fillFeedback = normalizeFillFeedback(changes[FILL_FEEDBACK_KEY].newValue);
+                    if (area !== 'local' || !changes) return;
+
+                    if (changes[FILL_FEEDBACK_KEY]) {
+                        fillFeedback = normalizeFillFeedback(changes[FILL_FEEDBACK_KEY].newValue);
+                    }
+
+                    if (changes[ACTIVE_PROFILE_KEY]) {
+                        const nextId = changes[ACTIVE_PROFILE_KEY].newValue;
+                        savedActiveProfileId = typeof nextId === 'string' && nextId ? nextId : null;
+
+                        if (vault && savedActiveProfileId
+                            && vault.profiles.some((profile) => profile.id === savedActiveProfileId)
+                            && activeProfileId !== savedActiveProfileId) {
+                            activeProfileId = savedActiveProfileId;
+                            renderProfiles();
+                            if (editorView.classList.contains('active')) closeEditor();
+                            else renderVault();
+                        }
+                    }
                 });
             } catch (_) {
                 /* ignore */

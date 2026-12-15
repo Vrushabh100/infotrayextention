@@ -1,4 +1,4 @@
-# Infotray 2.2.5
+# Infotray 2.2.6
 
 Encrypted identity vault with secure in-page autofill. A floating glass tray that stays out of
 the way until you need it: open it with `Alt + I` (or the toolbar button), then drag a saved field
@@ -6,14 +6,16 @@ straight onto any form input.
 
 ![Infotray](store/screenshot-light-1280x800.png)
 
-Infotray 2.2.5 adds Account > Animation effects: choose Green tick, Simple glow or Glass border,
-set the visible duration from 1 to 5 seconds, add one highlight lap to the glass border, and
-preview on a Dark or Light page. The defaults are Simple glow for 1.3 seconds with the highlight
-off. Every effect is local and one-shot, removed when it ends, and makes no API call. The 2.2.4
-account footer, in-tray profiles sheet, static Pro ring and settings export/import remain. The
-vault, field values and files stay on the device. An optional Google account adds plan, referral,
-purchase and bug-report features; those actions contact the Infotray backend only when you start
-them and never receive vault contents. The website is download-only.
+Infotray 2.2.6 hardens the vault across tabs and fixes master-password focus on chat pages. Saves
+carry a vault version, so a stale save is rejected instead of overwriting newer data; open tabs
+sync through a vault-updated broadcast, and a new header Refresh control reloads the latest vault
+on demand. On pages such as ChatGPT that steal focus, the unlock view keeps the master-password
+field focused. Auto-lock saves an open field draft before locking, and Undo, edited fields and the
+active profile persist across tabs. Account > Animation effects (Green tick, Simple glow, Glass
+border, 1–5 seconds, optional highlight lap, Dark/Light preview) and the `glassfx.js` engine remain
+from 2.2.5. The vault, field values and files stay on the device. An optional Google account adds
+plan, referral, purchase and bug-report features; those actions contact the Infotray backend only
+when you start them and never receive vault contents. The website is download-only.
 
 ## Highlights
 
@@ -25,6 +27,14 @@ them and never receive vault contents. The website is download-only.
 - **Device-bound keys** — a second, non-extractable AES key in IndexedDB wraps the vault. Copying
   the stored blob (or a backup) alone is not enough to decrypt the live vault.
 - **Master password never stored** — wrong passwords are rejected in the background service worker.
+- **Unlock focus guard** — pages such as ChatGPT that move focus to their own composer cannot pull
+  master-password keystrokes into the page; the unlock view keeps the field focused and redirects
+  stolen keys back to the tray.
+- **Versioned cross-tab vault** — every save carries the vault version it started from. A stale
+  save is rejected instead of overwriting newer data, tabs refresh on a vault-updated broadcast,
+  and the header Refresh control reloads the latest vault on demand.
+- **Auto-lock draft save** — an open field draft is written to the encrypted vault before auto-lock
+  clears the key, so an idle timeout does not discard what you were adding.
 - **Drag to fill** — drag a row onto a text input or file upload to fill it instantly in the top
   frame and in same-origin iframes. Cross-origin iframe fill is disabled for security. File drops
   resolve visible upload controls to their hidden or associated file input, and files with an empty
@@ -74,7 +84,7 @@ them and never receive vault contents. The website is download-only.
 3. Choose **Load unpacked** and select the `extension/` folder of this repository.
 4. Pin the Infotray icon, or press `Alt + I` on any normal web page.
 
-The extension has no build step: `extension/` is the shippable folder. Version 2.2.5 pins the
+The extension has no build step: `extension/` is the shippable folder. Version 2.2.6 pins the
 extension ID `plhfdejgildalnehgcmpiaoajooedgpc` with the manifest `key` so the Google OAuth
 redirect URI stays stable across installs.
 
@@ -86,6 +96,8 @@ redirect URI stays stable across installs.
 | Unlock | Master password → **Unlock** |
 | Add fields | **+ New field** → fill one or more label/value pairs → **Save field** |
 | Fill a form | Drag a row onto a text input, or onto a visible upload control whose hidden/associated file input should receive the attachment |
+| Refresh vault | Header Refresh icon reloads the latest vault after another tab or a background change |
+| Undo | Header Undo restores the last add, edit, delete, category rename or profile change |
 | Copy instead of drag | Focus a row, press `Enter` or `Space`, then paste (`Ctrl/Cmd + V`) |
 | Profiles | Compact profile icon in the header → profiles sheet → switch, update, delete, export or import |
 | Update active profile | Profiles sheet → **Update profile** (or the pencil on any profile row) |
@@ -227,17 +239,17 @@ those actions; it never sends vault contents. The website is download-only.
 | `extension/liquid-glass.js` | Vendored liquid-glass refraction engine |
 | `extension/glassfx.js` | Reference-exact glass-border fill feedback engine |
 | `extension/manifest.json` | MV3 manifest, pinned key, icons, permissions, `Alt+I` command |
-| `dist/` | Upload-ready release ZIPs, including `infotray-2.2.5.zip` |
+| `dist/` | Upload-ready release ZIPs, including `infotray-2.2.6.zip` |
 | `store/` | Listing copy and 1280×800 screenshots |
 
 ## Packaging for the store
 
-The 2.2.5 upload bundle is produced from the `extension/` folder so `manifest.json` is at the ZIP
+The 2.2.6 upload bundle is produced from the `extension/` folder so `manifest.json` is at the ZIP
 root:
 
 ```powershell
 $src = "extension"
-$zip = "dist\infotray-2.2.5.zip"
+$zip = "dist\infotray-2.2.6.zip"
 Add-Type -AssemblyName System.IO.Compression
 $files = @("manifest.json","config.js","background.js","content.js","glassfx.js","liquid-glass.js",
            "icons/icon16.png","icons/icon48.png","icons/icon128.png")
@@ -249,18 +261,18 @@ foreach ($rel in $files) {
   try { $in.CopyTo($out) } finally { $in.Dispose(); $out.Dispose() }
 }
 $za.Dispose(); $fs.Dispose()
-Get-FileHash .\dist\infotray-2.2.5.zip -Algorithm SHA256
+Get-FileHash .\dist\infotray-2.2.6.zip -Algorithm SHA256
 ```
 
 The archive contains `manifest.json` at its root, as both Chrome Web Store and Edge Add-ons expect.
 
-Current 2.2.5 artifact:
+Current 2.2.6 artifact:
 
 | Value | Result |
 |---|---|
-| File | `dist/infotray-2.2.5.zip` |
-| Exact size | 103,089 bytes |
-| SHA-256 | `77236CF4BB293349196B4C27DFAB1142507E63820DBCE399F3877F2730C19B4C` |
+| File | `dist/infotray-2.2.6.zip` |
+| Exact size | 107,070 bytes |
+| SHA-256 | `112A2CC1D9456293F5C0D20E26329337C1E2092F65172215E761090EE6E43E93` |
 | Entries | 9, including `manifest.json`, `config.js`, `background.js`, `content.js`, `glassfx.js`, `liquid-glass.js` and the three icons |
 
 Release values are also recorded in the root release notes and `docs/VERSION-TRACKING.md`.
@@ -283,6 +295,27 @@ Store checklist:
 - [x] Website is download-only
 
 ## Changelog
+
+### Infotray 2.2.6 — 15 December 2026
+
+Vault-sync and focus-hardening release. The vault format, cryptography, permissions, host
+permissions, network behavior and pinned extension ID are unchanged.
+
+- **Unlock focus guard.** On pages such as ChatGPT that move focus to their own composer, the
+  master-password field keeps focus and stolen keystrokes are redirected into the tray.
+- **Versioned cross-tab vault.** Saves carry `expectedUpdatedAt`; a save based on an older vault is
+  rejected as `STALE_VAULT` and the latest vault is loaded instead of overwriting newer data.
+- **Cross-tab sync and Refresh.** Tabs refresh on a vault-updated broadcast and follow active
+  profile changes. The new header Refresh control reloads the latest vault on demand and marks
+  itself when a cross-tab update is waiting.
+- **Auto-lock draft save.** An open field draft is saved to the encrypted vault before the key is
+  cleared, with a toast that reports whether the save succeeded.
+- **Undo and persistence.** Undo covers add, edit, delete, category rename and profile changes;
+  field edits and the active profile persist across tabs and unlocks.
+- Preserved from 2.2.5: Account > Animation effects, the 1.3-second Simple glow default, the
+  optional highlight lap and the reference-exact `glassfx.js` engine.
+- Rebuilt the release package as `infotray-2.2.6.zip` with `manifest.json` at the ZIP root. The
+  archive has 9 entries, including `glassfx.js`.
 
 ### Infotray 2.2.5 — 15 December 2026
 

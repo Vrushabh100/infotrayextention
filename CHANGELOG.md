@@ -2,6 +2,29 @@
 
 All notable changes to Infotray. The extension version is the manifest version.
 
+## Infotray 2.2.6 — 15 December 2026
+
+Vault-sync and focus-hardening release. The vault format, cryptography, permissions, host
+permissions, network behavior and pinned extension ID are unchanged.
+
+- Added an unlock focus guard for pages such as ChatGPT that move focus to their own composer. The
+  master-password field keeps focus, and keystrokes stolen by the page are redirected into the tray
+  instead of the page.
+- Added versioned vault state. Saves carry `expectedUpdatedAt`; a save based on an older vault is
+  rejected as `STALE_VAULT` and the latest vault is loaded instead of overwriting newer data.
+- Added cross-tab sync through `it_vault_updated` broadcasts and storage changes. A change in one
+  tab refreshes the others, and an open editor keeps its draft while a pending sync is shown.
+- Added the header Refresh control. It reloads the latest vault on demand and marks itself when a
+  cross-tab update is waiting.
+- Auto-lock now saves an open field draft to the encrypted vault before locking, with a toast that
+  reports whether the draft was saved.
+- Undo covers add, edit, delete, category rename and profile changes; field edits and the active
+  profile persist across tabs and unlocks.
+- Preserved from 2.2.5: Account > Animation effects with Green tick, Simple glow and Glass border,
+  a 1–5 second duration, an optional highlight lap, Dark/Light preview and the `glassfx.js` engine.
+- Rebuilt the release package as `infotray-2.2.6.zip` with `manifest.json` at the ZIP root. The
+  archive has 9 entries, including `glassfx.js`.
+
 ## Infotray 2.2.5 — 15 December 2026
 
 Animation-effects release. The vault format, cryptography, permissions, host permissions, network

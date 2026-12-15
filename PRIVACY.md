@@ -1,6 +1,6 @@
 # Infotray — Privacy Policy
 
-Last updated: 15 December 2026 · Applies to Infotray 2.2.5
+Last updated: 15 December 2026 · Applies to Infotray 2.2.6
 
 Infotray is an encrypted identity vault for desktop Chrome and Edge. Vault fields and files stay
 local and encrypted. An optional Google account adds plan, referral, purchase and bug-report
@@ -35,6 +35,12 @@ what those optional actions send, and what never leaves the device.
   password, and the exported fields stay AES-GCM sealed.
 - Vault setup, unlock, read, save, lock, export and import messages are accepted only from the tab's
   top frame; an embedded frame cannot request, export or import the vault.
+- On pages such as ChatGPT, the unlock view keeps the master-password field focused. This is local
+  focus handling only: no keystrokes are logged, stored beyond the field or transmitted.
+- Open tabs share vault changes through extension storage and runtime messages only, never the
+  network. A save based on an older vault version is rejected so newer data is not overwritten.
+- Auto-lock saves an open field draft into the encrypted vault before clearing the key. Undo
+  snapshots stay in memory for the session and are dropped on lock.
 - A vault save or backup import whose serialized payload exceeds 12 MB is rejected before
   encryption, so oversized data is not written to local storage.
 - The master password is never stored or transmitted.

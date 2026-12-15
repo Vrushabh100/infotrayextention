@@ -363,6 +363,30 @@ async function storeWrappedInner(inner) {
     }
 }
 
+function enqueueVaultWrite(task) {
+    const run = vaultWriteChain.then(task);
+    vaultWriteChain = run.then(() => {}, () => {});
+    return run;
+}
+
+function innerUpdatedAt(inner) {
+    const value = inner && inner.updatedAt;
+    return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+function staleVaultResponse(inner, expectedUpdatedAt) {
+    const currentUpdatedAt = innerUpdatedAt(inner);
+    if (
+        currentUpdatedAt === null
+        || typeof expectedUpdatedAt !== 'number'
+        || !Number.isFinite(expectedUpdatedAt)
+        || expectedUpdatedAt === currentUpdatedAt
+    ) {
+        return null;
+    }
+    return { error: 'STALE_VAULT', updatedAt: currentUpdatedAt };
+}
+
 function emptyVault() {
     return {
         version: 2,
@@ -434,6 +458,7 @@ let authSessionReady = false;
 let planRefreshPromise = null;
 let planRefreshRetryAt = 0;
 let usageWriteChain = Promise.resolve();
+let vaultWriteChain = Promise.resolve();
 
 function safeMessage(value, fallback) {
     const text = typeof value === 'string' ? value.trim() : '';
@@ -949,6 +974,17 @@ function broadcastToAllTabs(message) {
     });
 }
 
+function senderTabId(sender) {
+    return sender && sender.tab && typeof sender.tab.id === 'number' ? sender.tab.id : null;
+}
+
+function broadcastVaultUpdated(updatedAt, sourceTabId) {
+    if (typeof updatedAt !== 'number' || !Number.isFinite(updatedAt)) return;
+    const message = { type: 'it_vault_updated', updatedAt };
+    if (typeof sourceTabId === 'number') message.sourceTabId = sourceTabId;
+    broadcastToAllTabs(message);
+}
+
 function sendToTopFrame(tabId, message) {
     if (tabId == null) return;
     chrome.tabs.sendMessage(tabId, message, { frameId: 0 }, () => {
@@ -993,39 +1029,42 @@ async function handleMessage(request, sender) {
         }
 
         case 'vault_setup': {
-            const existing = await readStoredRaw();
-            if (existing) return { error: 'ALREADY_EXISTS' };
+            return enqueueVaultWrite(async () => {
+                const existing = await readStoredRaw();
+                if (existing) return { error: 'ALREADY_EXISTS' };
 
-            const password = String(request.password || '');
-            if (password.length < MIN_PASSWORD_LENGTH) {
-                return { error: 'WEAK_PASSWORD' };
-            }
+                const password = String(request.password || '');
+                if (password.length < MIN_PASSWORD_LENGTH) {
+                    return { error: 'WEAK_PASSWORD' };
+                }
 
-            const salt = randomBytes(16);
-            const key = await deriveKey(password, salt, PBKDF2_ITERATIONS);
-            const vault = request.vault && typeof request.vault === 'object'
-                ? request.vault
-                : emptyVault();
-            const payload = await encryptJson(vault, key);
+                const salt = randomBytes(16);
+                const key = await deriveKey(password, salt, PBKDF2_ITERATIONS);
+                const vault = request.vault && typeof request.vault === 'object'
+                    ? request.vault
+                    : emptyVault();
+                const payload = await encryptJson(vault, key);
 
-            const inner = {
-                v: 1,
-                kdf: {
-                    name: 'PBKDF2',
-                    hash: 'SHA-256',
-                    iterations: PBKDF2_ITERATIONS,
-                    salt: bytesToBase64(salt)
-                },
-                iv: payload.iv,
-                data: payload.data,
-                updatedAt: Date.now()
-            };
+                const inner = {
+                    v: 1,
+                    kdf: {
+                        name: 'PBKDF2',
+                        hash: 'SHA-256',
+                        iterations: PBKDF2_ITERATIONS,
+                        salt: bytesToBase64(salt)
+                    },
+                    iv: payload.iv,
+                    data: payload.data,
+                    updatedAt: Date.now()
+                };
 
-            await storeWrappedInner(inner);
-            await chrome.storage.local.remove(LEGACY_KEY);
-            await storeSessionKey(key);
+                await storeWrappedInner(inner);
+                await chrome.storage.local.remove(LEGACY_KEY);
+                await storeSessionKey(key);
+                broadcastVaultUpdated(inner.updatedAt, senderTabId(sender));
 
-            return { ok: true, vault, updatedAt: inner.updatedAt };
+                return { ok: true, vault, updatedAt: inner.updatedAt };
+            });
         }
 
         case 'vault_unlock': {
@@ -1057,6 +1096,9 @@ async function handleMessage(request, sender) {
             }
 
             let sessionKey = key;
+            let updatedAt = innerUpdatedAt(inner);
+            let storedChanged = false;
+
             if (inner.kdf.iterations < PBKDF2_ITERATIONS) {
                 /* Transparently upgrade an older KDF cost. */
                 const salt = randomBytes(16);
@@ -1075,14 +1117,18 @@ async function handleMessage(request, sender) {
                     updatedAt: Date.now()
                 };
                 await storeWrappedInner(upgraded);
+                updatedAt = upgraded.updatedAt;
+                storedChanged = true;
             } else if (!resolved.deviceBound) {
                 /* One-time migration of a password-only vault to a
                  * device-bound envelope. */
                 await storeWrappedInner(inner);
+                storedChanged = true;
             }
 
             await storeSessionKey(sessionKey);
-            return { ok: true, vault };
+            if (storedChanged) broadcastVaultUpdated(updatedAt, senderTabId(sender));
+            return { ok: true, vault, updatedAt };
         }
 
         case 'vault_get': {
@@ -1104,7 +1150,7 @@ async function handleMessage(request, sender) {
             try {
                 const vault = await decryptJson(resolved.inner, key);
                 await touchSession();
-                return { ok: true, vault };
+                return { ok: true, vault, updatedAt: innerUpdatedAt(resolved.inner) };
             } catch (_) {
                 await clearSessionKey();
                 return { error: 'LOCKED' };
@@ -1119,34 +1165,40 @@ async function handleMessage(request, sender) {
         }
 
         case 'vault_save': {
-            const vault = request.vault;
-            if (!vault || typeof vault !== 'object') return { error: 'BAD_VAULT' };
-            if (serializedByteSize(vault) > MAX_VAULT_JSON_BYTES) return vaultTooLarge();
+            return enqueueVaultWrite(async () => {
+                const vault = request.vault;
+                if (!vault || typeof vault !== 'object') return { error: 'BAD_VAULT' };
+                if (serializedByteSize(vault) > MAX_VAULT_JSON_BYTES) return vaultTooLarge();
 
-            const raw = await readStoredRaw();
-            if (!raw) return { error: 'NOT_INITIALIZED' };
+                const raw = await readStoredRaw();
+                if (!raw) return { error: 'NOT_INITIALIZED' };
 
-            const key = await getUnlockedKey();
-            if (!key) return { error: 'LOCKED' };
+                const key = await getUnlockedKey();
+                if (!key) return { error: 'LOCKED' };
 
-            const resolved = await resolveStoredInner(raw);
-            if (!resolved.inner) {
-                return {
-                    error: resolved.reason === 'DEVICE_KEY_MISSING'
-                        ? 'DEVICE_KEY_MISSING'
-                        : 'BAD_VAULT'
-                };
-            }
+                const resolved = await resolveStoredInner(raw);
+                if (!resolved.inner) {
+                    return {
+                        error: resolved.reason === 'DEVICE_KEY_MISSING'
+                            ? 'DEVICE_KEY_MISSING'
+                            : 'BAD_VAULT'
+                    };
+                }
 
-            const payload = await encryptJson(vault, key);
-            const inner = resolved.inner;
-            inner.iv = payload.iv;
-            inner.data = payload.data;
-            inner.updatedAt = Date.now();
+                const stale = staleVaultResponse(resolved.inner, request.expectedUpdatedAt);
+                if (stale) return stale;
 
-            const deviceBound = await storeWrappedInner(inner);
-            await touchSession();
-            return { ok: true, updatedAt: inner.updatedAt, deviceBound };
+                const payload = await encryptJson(vault, key);
+                const inner = resolved.inner;
+                inner.iv = payload.iv;
+                inner.data = payload.data;
+                inner.updatedAt = Date.now();
+
+                const deviceBound = await storeWrappedInner(inner);
+                await touchSession();
+                broadcastVaultUpdated(inner.updatedAt, senderTabId(sender));
+                return { ok: true, updatedAt: inner.updatedAt, deviceBound };
+            });
         }
 
         case 'vault_lock': {
@@ -1187,33 +1239,36 @@ async function handleMessage(request, sender) {
         }
 
         case 'vault_import': {
-            const backup = request.backup;
-            if (serializedByteSize(backup) > MAX_VAULT_JSON_BYTES) return vaultTooLarge();
-            if (!backup || typeof backup !== 'object') return { error: 'BAD_BACKUP' };
+            return enqueueVaultWrite(async () => {
+                const backup = request.backup;
+                if (serializedByteSize(backup) > MAX_VAULT_JSON_BYTES) return vaultTooLarge();
+                if (!backup || typeof backup !== 'object') return { error: 'BAD_BACKUP' };
 
-            const candidate = backup && backup.blob ? backup.blob : backup;
-            const blob = readBlob(candidate);
-            if (!blob) return { error: 'BAD_BACKUP' };
+                const candidate = backup && backup.blob ? backup.blob : backup;
+                const blob = readBlob(candidate);
+                if (!blob) return { error: 'BAD_BACKUP' };
 
-            const password = String(request.password || '');
-            const key = await deriveKey(
-                password,
-                base64ToBytes(blob.kdf.salt),
-                blob.kdf.iterations
-            );
+                const password = String(request.password || '');
+                const key = await deriveKey(
+                    password,
+                    base64ToBytes(blob.kdf.salt),
+                    blob.kdf.iterations
+                );
 
-            let vault;
-            try {
-                vault = await decryptJson(blob, key);
-            } catch (_) {
-                return { error: 'BAD_PASSWORD' };
-            }
+                let vault;
+                try {
+                    vault = await decryptJson(blob, key);
+                } catch (_) {
+                    return { error: 'BAD_PASSWORD' };
+                }
 
-            await storeWrappedInner(blob);
-            await chrome.storage.local.remove(LEGACY_KEY);
-            await storeSessionKey(key);
+                await storeWrappedInner(blob);
+                await chrome.storage.local.remove(LEGACY_KEY);
+                await storeSessionKey(key);
+                broadcastVaultUpdated(innerUpdatedAt(blob), senderTabId(sender));
 
-            return { ok: true, vault };
+                return { ok: true, vault, updatedAt: innerUpdatedAt(blob) };
+            });
         }
 
         case 'account_status': {

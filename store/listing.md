@@ -37,6 +37,10 @@ BUILT FOR PRIVACY
 • Site approvals: Ask every time (default), Auto-trust, or Never ask
 • File drops resolve hidden or associated file inputs and accept empty-MIME files
 • Vault setup, unlock, read, save, export and import are top-frame only
+• Master-password focus guard on pages such as ChatGPT; stolen keys stay out of the page
+• Versioned cross-tab vault: stale saves are rejected and tabs refresh on change
+• Header Refresh reloads the latest vault on demand
+• Auto-lock saves an open field draft before locking
 • Plan status refreshes at most once every five minutes and falls back to the cached plan
 • Vault saves and backup imports over 12 MB are rejected before encryption
 • Account actions run only when you start them
@@ -66,7 +70,8 @@ FAST TO USE
 • Multiple profiles (Self, family, clients) from the header profile icon
 • In-tray account sheet: plan and usage, Preferences, Security, Site approvals, referral, Buy Pro, support and About; permanent Sign in/Sign out footer with plan actions
 • Local settings when signed out: appearance, animation effects, auto-lock, site approvals and settings import/export
-• Undo the last add, edit or delete
+• Undo the last add, edit, delete, category rename or profile change
+• Field edits and the active profile persist across tabs and unlocks
 • Light, dark and automatic themes
 
 BACKUP AND MOVE
@@ -129,4 +134,4 @@ contain no personal data.
 
 ## Version
 
-Infotray 2.2.5 — see `extension/manifest.json`.
+Infotray 2.2.6 — see `extension/manifest.json`.
