@@ -2,6 +2,29 @@
 
 All notable changes to Infotray. The extension version is the manifest version.
 
+## Infotray 2.2.7 — 16 December 2026
+
+Global unlock and settings-sync release. The vault format, cryptography, permissions, host
+permissions, network behavior and pinned extension ID are unchanged.
+
+- One unlock now lasts the configured auto-lock window across new tabs and sites. The background
+  keeps a shared `infotray_last_activity` clock in `chrome.storage.local`, the newest of the shared
+  and session stamps wins, and an expired key is cleared with an `it_locked` broadcast to every tab.
+- Auto-lock defaults to 10 minutes and supports 1 to 120 minutes or off. Turning it off keeps the
+  vault unlocked until a manual lock or browser close. A new tab inside the window loads the same
+  vault and fields without asking for the master password again.
+- Settings are global across open and future tabs. Auto-lock state, auto-lock minutes, site
+  approvals and theme changes apply to every tab through `chrome.storage.onChanged`, and the idle
+  timer re-reads the shared settings and activity before it locks.
+- Activity now includes trusted pointer, keyboard, wheel, touch and scroll events anywhere on the
+  page while the vault is unlocked, throttled to one shared write every 15 seconds.
+- Preserved from 2.2.6: ChatGPT master-password focus guard, versioned `STALE_VAULT` saves,
+  `it_vault_updated` cross-tab field sync, header Refresh, and auto-lock draft save.
+- Preserved from 2.2.5: Account > Animation effects with Green tick, Simple glow and Glass border,
+  the 1.3-second Simple glow default, the optional highlight lap and the `glassfx.js` engine.
+- Rebuilt the release package as `infotray-2.2.7.zip` with `manifest.json` at the ZIP root. The
+  archive has 9 entries, including `glassfx.js`.
+
 ## Infotray 2.2.6 — 15 December 2026
 
 Vault-sync and focus-hardening release. The vault format, cryptography, permissions, host

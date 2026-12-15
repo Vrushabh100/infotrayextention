@@ -1,4 +1,4 @@
-# Infotray 2.2.6
+# Infotray 2.2.7
 
 Encrypted identity vault with secure in-page autofill. A floating glass tray that stays out of
 the way until you need it: open it with `Alt + I` (or the toolbar button), then drag a saved field
@@ -6,16 +6,18 @@ straight onto any form input.
 
 ![Infotray](store/screenshot-light-1280x800.png)
 
-Infotray 2.2.6 hardens the vault across tabs and fixes master-password focus on chat pages. Saves
-carry a vault version, so a stale save is rejected instead of overwriting newer data; open tabs
-sync through a vault-updated broadcast, and a new header Refresh control reloads the latest vault
-on demand. On pages such as ChatGPT that steal focus, the unlock view keeps the master-password
-field focused. Auto-lock saves an open field draft before locking, and Undo, edited fields and the
-active profile persist across tabs. Account > Animation effects (Green tick, Simple glow, Glass
-border, 1–5 seconds, optional highlight lap, Dark/Light preview) and the `glassfx.js` engine remain
-from 2.2.5. The vault, field values and files stay on the device. An optional Google account adds
-plan, referral, purchase and bug-report features; those actions contact the Infotray backend only
-when you start them and never receive vault contents. The website is download-only.
+Infotray 2.2.7 makes one unlock last the configured auto-lock window across new tabs and sites.
+While that window is valid, a new tab opens the same vault and fields without asking for the
+master password again; auto-lock defaults to 10 minutes, is adjustable from 1 to 120 minutes or
+off, and off keeps the vault unlocked until a manual lock or browser close. Auto-lock, site
+approvals, theme and the other settings stay in sync across open tabs and tabs you open later. The
+versioned vault still rejects stale saves, the header Refresh control reloads the latest fields,
+the ChatGPT master-password focus guard keeps keystrokes in the tray, and auto-lock saves an open
+field draft before locking. Account > Animation effects (Green tick, Simple glow, Glass border,
+1–5 seconds, optional highlight lap, Dark/Light preview) and the `glassfx.js` engine remain from
+2.2.5. The vault, field values and files stay on the device. An optional Google account adds plan,
+referral, purchase and bug-report features; those actions contact the Infotray backend only when
+you start them and never receive vault contents. The website is download-only.
 
 ## Highlights
 
@@ -84,7 +86,7 @@ when you start them and never receive vault contents. The website is download-on
 3. Choose **Load unpacked** and select the `extension/` folder of this repository.
 4. Pin the Infotray icon, or press `Alt + I` on any normal web page.
 
-The extension has no build step: `extension/` is the shippable folder. Version 2.2.6 pins the
+The extension has no build step: `extension/` is the shippable folder. Version 2.2.7 pins the
 extension ID `plhfdejgildalnehgcmpiaoajooedgpc` with the manifest `key` so the Google OAuth
 redirect URI stays stable across installs.
 
@@ -239,17 +241,17 @@ those actions; it never sends vault contents. The website is download-only.
 | `extension/liquid-glass.js` | Vendored liquid-glass refraction engine |
 | `extension/glassfx.js` | Reference-exact glass-border fill feedback engine |
 | `extension/manifest.json` | MV3 manifest, pinned key, icons, permissions, `Alt+I` command |
-| `dist/` | Upload-ready release ZIPs, including `infotray-2.2.6.zip` |
+| `dist/` | Upload-ready release ZIPs, including `infotray-2.2.7.zip` |
 | `store/` | Listing copy and 1280×800 screenshots |
 
 ## Packaging for the store
 
-The 2.2.6 upload bundle is produced from the `extension/` folder so `manifest.json` is at the ZIP
+The 2.2.7 upload bundle is produced from the `extension/` folder so `manifest.json` is at the ZIP
 root:
 
 ```powershell
 $src = "extension"
-$zip = "dist\infotray-2.2.6.zip"
+$zip = "dist\infotray-2.2.7.zip"
 Add-Type -AssemblyName System.IO.Compression
 $files = @("manifest.json","config.js","background.js","content.js","glassfx.js","liquid-glass.js",
            "icons/icon16.png","icons/icon48.png","icons/icon128.png")
@@ -261,18 +263,18 @@ foreach ($rel in $files) {
   try { $in.CopyTo($out) } finally { $in.Dispose(); $out.Dispose() }
 }
 $za.Dispose(); $fs.Dispose()
-Get-FileHash .\dist\infotray-2.2.6.zip -Algorithm SHA256
+Get-FileHash .\dist\infotray-2.2.7.zip -Algorithm SHA256
 ```
 
 The archive contains `manifest.json` at its root, as both Chrome Web Store and Edge Add-ons expect.
 
-Current 2.2.6 artifact:
+Current 2.2.7 artifact:
 
 | Value | Result |
 |---|---|
-| File | `dist/infotray-2.2.6.zip` |
-| Exact size | 107,070 bytes |
-| SHA-256 | `112A2CC1D9456293F5C0D20E26329337C1E2092F65172215E761090EE6E43E93` |
+| File | `dist/infotray-2.2.7.zip` |
+| Exact size | 108,435 bytes |
+| SHA-256 | `D6A704F82B40E01F14121278D34D3BE63E2102456DDDD9207C7BDC32D4638BF3` |
 | Entries | 9, including `manifest.json`, `config.js`, `background.js`, `content.js`, `glassfx.js`, `liquid-glass.js` and the three icons |
 
 Release values are also recorded in the root release notes and `docs/VERSION-TRACKING.md`.
@@ -295,6 +297,29 @@ Store checklist:
 - [x] Website is download-only
 
 ## Changelog
+
+### Infotray 2.2.7 — 16 December 2026
+
+Global unlock and settings-sync release. The vault format, cryptography, permissions, host
+permissions, network behavior and pinned extension ID are unchanged.
+
+- **Global unlock window.** One unlock lasts the configured auto-lock window across new tabs and
+  sites. The background keeps a shared activity stamp, so a new tab inside the window loads the
+  same vault and fields without a second password prompt, and expiry clears the key with a lock
+  broadcast to every tab.
+- **Auto-lock defaults and range.** Default 10 minutes; 1 to 120 minutes or off. Auto-lock off
+  keeps the vault unlocked until a manual lock or browser close.
+- **Global settings.** Auto-lock state, auto-lock minutes, site approvals and theme sync to every
+  open tab and to tabs opened later. The idle timer re-reads the shared settings and activity
+  before locking.
+- **Activity tracking.** Trusted pointer, keyboard, wheel, touch and scroll events count as
+  activity while unlocked, throttled to one shared write every 15 seconds.
+- Preserved from 2.2.6: ChatGPT master-password focus guard, versioned `STALE_VAULT` saves,
+  `it_vault_updated` cross-tab field sync, header Refresh and auto-lock draft save.
+- Preserved from 2.2.5: Account > Animation effects and `glassfx.js`, including the Simple glow
+  1.3-second default.
+- Rebuilt the release package as `infotray-2.2.7.zip` with `manifest.json` at the ZIP root. The
+  archive has 9 entries, including `glassfx.js`.
 
 ### Infotray 2.2.6 — 15 December 2026
 

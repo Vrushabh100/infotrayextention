@@ -32,6 +32,9 @@ BUILT FOR PRIVACY
 • Master password is never stored and never leaves the device
 • Encryption key lives in memory only and is cleared on lock
 • Auto-locks after 10 minutes by default; set 1–120 minutes or off in Account > Security
+• One unlock lasts the configured auto-lock window across new tabs and sites; new tabs load the same vault and fields
+• Auto-lock, site approvals and theme sync to every open tab and to tabs opened later
+• Auto-lock off stays unlocked until a manual lock or browser close
 • The vault and fill engine make no network requests
 • Drag-to-fill runs in the top frame and same-origin iframes only
 • Site approvals: Ask every time (default), Auto-trust, or Never ask
@@ -134,4 +137,4 @@ contain no personal data.
 
 ## Version
 
-Infotray 2.2.6 — see `extension/manifest.json`.
+Infotray 2.2.7 — see `extension/manifest.json`.

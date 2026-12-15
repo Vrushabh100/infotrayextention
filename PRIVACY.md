@@ -1,6 +1,6 @@
 # Infotray — Privacy Policy
 
-Last updated: 15 December 2026 · Applies to Infotray 2.2.6
+Last updated: 16 December 2026 · Applies to Infotray 2.2.7
 
 Infotray is an encrypted identity vault for desktop Chrome and Edge. Vault fields and files stay
 local and encrypted. An optional Google account adds plan, referral, purchase and bug-report
@@ -39,6 +39,11 @@ what those optional actions send, and what never leaves the device.
   focus handling only: no keystrokes are logged, stored beyond the field or transmitted.
 - Open tabs share vault changes through extension storage and runtime messages only, never the
   network. A save based on an older vault version is rejected so newer data is not overwritten.
+- One unlock lasts the configured auto-lock window across new tabs and sites. While that window is
+  valid, a new tab opens the same vault and fields without asking for the master password again.
+  Turning auto-lock off keeps the vault unlocked until a manual lock or browser close.
+- Auto-lock, site approvals, theme and the other preferences are global: a change applies to every
+  open tab and to tabs opened later.
 - Auto-lock saves an open field draft into the encrypted vault before clearing the key. Undo
   snapshots stay in memory for the session and are dropped on lock.
 - A vault save or backup import whose serialized payload exceeds 12 MB is rejected before
@@ -60,9 +65,9 @@ the encrypted vault blob:
 - Encrypted vault bytes, KDF salt and IV. The ciphertext is the only copy of the vault contents.
 
 It also stores small preferences in `chrome.storage.local`: the active profile id, your theme
-choice, the auto-lock on/off state and timeout, the site-approval mode, the fill-feedback
-preference (style, duration and highlight), tray geometry, a random extension device id, local
-usage counters, and the encrypted account session. Profiles are shown in an in-tray sheet; profile
+choice, the auto-lock on/off state and timeout, a shared last-activity timestamp for the unlock
+window, the site-approval mode, the fill-feedback preference (style, duration and highlight), tray
+geometry, a random extension device id, local usage counters, and the encrypted account session. Profiles are shown in an in-tray sheet; profile
 names and the active profile id never leave the extension. The account session is stored under
 `infotray_auth_enc_v1`, is sealed with the same non-extractable device key as the vault, and is
 separate from the vault: it cannot decrypt vault contents and the vault cannot be used as a

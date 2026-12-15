@@ -18,13 +18,16 @@ importScripts('config.js');
  * The background page is the only place that touches the master key.
  * Content scripts ask it to unlock / decrypt / encrypt. The derived key is
  * kept in chrome.storage.session (memory only, trusted contexts only) and is
- * dropped when the browser closes or after 5 minutes of inactivity.
+ * dropped when the browser closes or when the user's auto-lock window expires.
  */
 
 const VAULT_KEY = 'infotray_vault_enc_v1';
 const LEGACY_KEY = 'infotray_vault';
 const SESSION_KEY = 'infotray_session_key';
 const SESSION_ACTIVITY = 'infotray_session_activity';
+const AUTO_LOCK_ENABLED_KEY = 'infotray_auto_lock_enabled';
+const AUTO_LOCK_MINUTES_KEY = 'infotray_auto_lock_minutes';
+const LAST_ACTIVITY_KEY = 'infotray_last_activity';
 
 const AUTH_KEY = 'infotray_auth_enc_v1';
 const DEVICE_ID_KEY = 'infotray_device_id';
@@ -57,7 +60,9 @@ const DEVICE_STORE = 'keys';
 const DEVICE_KEY_ID = 'vault-device-key';
 
 const PBKDF2_ITERATIONS = 600000;
-const AUTO_LOCK_MS = 5 * 60 * 1000;
+const AUTO_LOCK_DEFAULT_MINUTES = 10;
+const AUTO_LOCK_MIN_MINUTES = 1;
+const AUTO_LOCK_MAX_MINUTES = 120;
 const MIN_PASSWORD_LENGTH = 8;
 
 const textEncoder = new TextEncoder();
@@ -250,23 +255,82 @@ async function unwrapOuterBlob(raw) {
 }
 
 /* ------------------------------------------------------------------ */
+/* auto-lock settings (shared with the content script)                 */
+/* ------------------------------------------------------------------ */
+
+function clampAutoLockMinutes(value) {
+    const minutes = Number(value);
+    if (!Number.isFinite(minutes)) return AUTO_LOCK_DEFAULT_MINUTES;
+    return Math.max(
+        AUTO_LOCK_MIN_MINUTES,
+        Math.min(AUTO_LOCK_MAX_MINUTES, Math.round(minutes))
+    );
+}
+
+async function getAutoLockSettings() {
+    let enabled = true;
+    let minutes = AUTO_LOCK_DEFAULT_MINUTES;
+
+    try {
+        const stored = await chrome.storage.local.get([
+            AUTO_LOCK_ENABLED_KEY,
+            AUTO_LOCK_MINUTES_KEY
+        ]);
+        if (stored && stored[AUTO_LOCK_ENABLED_KEY] === false) enabled = false;
+        if (stored && stored[AUTO_LOCK_MINUTES_KEY] != null) {
+            minutes = clampAutoLockMinutes(stored[AUTO_LOCK_MINUTES_KEY]);
+        }
+    } catch (_) {
+        /* fall back to the defaults when local storage is unavailable */
+    }
+
+    return { enabled, minutes };
+}
+
+async function readGlobalActivity() {
+    try {
+        const stored = await chrome.storage.local.get(LAST_ACTIVITY_KEY);
+        const value = Number(stored && stored[LAST_ACTIVITY_KEY]);
+        return Number.isFinite(value) && value > 0 ? value : 0;
+    } catch (_) {
+        return 0;
+    }
+}
+
+function autoLockMs(minutes) {
+    return clampAutoLockMinutes(minutes) * 60 * 1000;
+}
+
+/* ------------------------------------------------------------------ */
 /* session key (memory only)                                           */
 /* ------------------------------------------------------------------ */
 
+async function writeGlobalActivity(now) {
+    try {
+        await chrome.storage.local.set({ [LAST_ACTIVITY_KEY]: now });
+    } catch (_) {
+        /* best effort: session activity still enforces expiry */
+    }
+}
+
 async function storeSessionKey(key) {
     const raw = await crypto.subtle.exportKey('raw', key);
+    const now = Date.now();
     await chrome.storage.session.set({
         [SESSION_KEY]: bytesToBase64(new Uint8Array(raw)),
-        [SESSION_ACTIVITY]: Date.now()
+        [SESSION_ACTIVITY]: now
     });
+    await writeGlobalActivity(now);
 }
 
 async function touchSession() {
+    const now = Date.now();
     try {
-        await chrome.storage.session.set({ [SESSION_ACTIVITY]: Date.now() });
+        await chrome.storage.session.set({ [SESSION_ACTIVITY]: now });
     } catch (_) {
         /* session storage can be unavailable in very old browsers */
     }
+    await writeGlobalActivity(now);
 }
 
 async function clearSessionKey() {
@@ -287,10 +351,19 @@ async function getUnlockedKey() {
 
     if (!session[SESSION_KEY]) return null;
 
-    const lastActivity = Number(session[SESSION_ACTIVITY]) || 0;
-    if (Date.now() - lastActivity > AUTO_LOCK_MS) {
-        await clearSessionKey();
-        return null;
+    const settings = await getAutoLockSettings();
+    if (settings.enabled) {
+        /* Tabs share one activity clock so an active tab keeps the session
+         * alive for new tabs; the newest of the shared and session stamps wins. */
+        const lastActivity = Math.max(
+            await readGlobalActivity(),
+            Number(session[SESSION_ACTIVITY]) || 0
+        );
+        if (Date.now() - lastActivity > autoLockMs(settings.minutes)) {
+            await clearSessionKey();
+            broadcastToAllTabs({ action: 'it_locked' });
+            return null;
+        }
     }
 
     try {

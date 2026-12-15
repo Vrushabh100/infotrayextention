@@ -38,6 +38,8 @@
 
     const AUTO_LOCK_ENABLED_KEY = 'infotray_auto_lock_enabled';
     const AUTO_LOCK_MINUTES_KEY = 'infotray_auto_lock_minutes';
+    const GLOBAL_ACTIVITY_KEY = 'infotray_last_activity';
+    const GLOBAL_ACTIVITY_WRITE_MS = 15000;
     const SITE_APPROVAL_KEY = 'infotray_site_approval_mode';
     const FILL_FEEDBACK_KEY = 'infotray_fill_feedback';
     const AUTO_LOCK_DEFAULT_MINUTES = 10;
@@ -3802,6 +3804,7 @@
     let isOpen = false;
     let idleTimer = null;
     let lastActivity = Date.now();
+    let lastActivityWrite = 0;
     let lastSessionTouch = 0;
     let authMode = 'locked';
     let authBusy = false;
@@ -4568,7 +4571,9 @@
         function scheduleIdle() {
             clearIdle();
             if (!vault || !autoLockEnabled) return;
-            idleTimer = setTimeout(autoLock, autoLockIntervalMs());
+            const elapsed = Math.max(0, Date.now() - lastActivity);
+            const wait = Math.max(500, autoLockIntervalMs() - elapsed);
+            idleTimer = setTimeout(autoLock, wait);
         }
 
         function autoLockLabel() {
@@ -4597,16 +4602,25 @@
         }
 
         function touchActivity() {
-            lastActivity = Date.now();
+            const now = Date.now();
+            lastActivity = now;
             if (!vault) return;
 
             scheduleIdle();
 
+            if (now - lastActivityWrite >= GLOBAL_ACTIVITY_WRITE_MS) {
+                lastActivityWrite = now;
+                try {
+                    const pending = chrome.storage.local.set({ [GLOBAL_ACTIVITY_KEY]: now });
+                    if (pending && typeof pending.catch === 'function') pending.catch(() => {});
+                } catch (_) {}
+            }
+
             // Keep the background session alive while the user is actively using
             // the tray. Without this the background key would expire during a
             // long form-filling session.
-            if (Date.now() - lastSessionTouch > 30000) {
-                lastSessionTouch = Date.now();
+            if (now - lastSessionTouch > 30000) {
+                lastSessionTouch = now;
                 send({ action: 'vault_touch' }).then((response) => {
                     if (response && response.error === 'LOCKED' && vault) {
                         lockUI(false);
@@ -4617,16 +4631,48 @@
         }
 
         async function autoLock() {
-            if (!vault || !autoLockEnabled || autoLockBusy) return false;
+            if (!vault || autoLockBusy) return false;
 
             autoLockBusy = true;
             let draftSaved = null;
 
             try {
+                let enabled = autoLockEnabled;
+                let minutes = autoLockMinutes;
+                let activity = lastActivity;
+
+                try {
+                    const stored = await chrome.storage.local.get([
+                        AUTO_LOCK_ENABLED_KEY,
+                        AUTO_LOCK_MINUTES_KEY,
+                        GLOBAL_ACTIVITY_KEY
+                    ]);
+                    enabled = stored[AUTO_LOCK_ENABLED_KEY] !== false;
+                    if (stored[AUTO_LOCK_MINUTES_KEY] != null) {
+                        minutes = clampAutoLockMinutes(stored[AUTO_LOCK_MINUTES_KEY]);
+                    }
+                    const stamp = Number(stored[GLOBAL_ACTIVITY_KEY]);
+                    if (Number.isFinite(stamp) && stamp > 0) {
+                        activity = Math.max(activity, Math.min(stamp, Date.now()));
+                    }
+                } catch (_) {}
+
+                autoLockEnabled = enabled;
+                autoLockMinutes = minutes;
+                lastActivity = activity;
+
+                if (!vault || !enabled) return false;
+                if (Date.now() - lastActivity < minutes * 60 * 1000) {
+                    scheduleIdle();
+                    return false;
+                }
+
                 if (editorView.classList.contains('active') && editorHasDraft()) {
                     draftSaved = await saveEditor({ autoLockDraft: true });
                     if (!vault) return false;
                 }
+
+                if (!vault || !autoLockEnabled) return false;
 
                 await send({ action: 'vault_lock' }).catch(() => {});
                 lockUI(false);
@@ -9389,6 +9435,13 @@
 
         /* activity + keyboard ------------------------------------------- */
 
+        ['pointerdown', 'keydown', 'wheel', 'touchstart', 'scroll'].forEach((type) => {
+            window.addEventListener(type, (event) => {
+                if (!event.isTrusted) return;
+                if (vault) touchActivity();
+            }, { capture: true, passive: true });
+        });
+
         mounted.host.addEventListener('pointerdown', () => {
             if (vault) touchActivity();
         }, true);
@@ -9453,12 +9506,32 @@
         }, true);
 
         document.addEventListener('visibilitychange', () => {
+            if (document.hidden) return;
             if (!autoLockEnabled) {
                 clearIdle();
                 return;
             }
-            if (!document.hidden && vault && Date.now() - lastActivity > autoLockIntervalMs()) {
-                autoLock();
+            if (!vault) return;
+
+            const checkSharedActivity = () => {
+                if (!vault || !autoLockEnabled) return;
+                if (Date.now() - lastActivity > autoLockIntervalMs()) {
+                    autoLock();
+                } else {
+                    scheduleIdle();
+                }
+            };
+
+            try {
+                chrome.storage.local.get(GLOBAL_ACTIVITY_KEY).then((stored) => {
+                    const stamp = Number(stored && stored[GLOBAL_ACTIVITY_KEY]);
+                    if (Number.isFinite(stamp) && stamp > 0) {
+                        lastActivity = Math.min(stamp, Date.now());
+                    }
+                    checkSharedActivity();
+                }).catch(checkSharedActivity);
+            } catch (_) {
+                checkSharedActivity();
             }
         });
 
@@ -9563,6 +9636,7 @@
                     THEME_KEY,
                     AUTO_LOCK_ENABLED_KEY,
                     AUTO_LOCK_MINUTES_KEY,
+                    GLOBAL_ACTIVITY_KEY,
                     SITE_APPROVAL_KEY,
                     FILL_FEEDBACK_KEY
                 ]);
@@ -9574,6 +9648,11 @@
                         ? AUTO_LOCK_DEFAULT_MINUTES
                         : stored[AUTO_LOCK_MINUTES_KEY]
                 );
+                const storedActivity = Number(stored[GLOBAL_ACTIVITY_KEY]);
+                if (Number.isFinite(storedActivity) && storedActivity > 0) {
+                    lastActivity = Math.min(storedActivity, Date.now());
+                    lastActivityWrite = lastActivity;
+                }
                 siteApprovalMode = normalizeSiteApprovalMode(stored[SITE_APPROVAL_KEY]);
                 fillFeedback = normalizeFillFeedback(stored[FILL_FEEDBACK_KEY]);
             } catch (_) {
@@ -9585,6 +9664,44 @@
 
                     if (changes[FILL_FEEDBACK_KEY]) {
                         fillFeedback = normalizeFillFeedback(changes[FILL_FEEDBACK_KEY].newValue);
+                    }
+
+                    if (changes[GLOBAL_ACTIVITY_KEY]) {
+                        const stamp = Number(changes[GLOBAL_ACTIVITY_KEY].newValue);
+                        if (Number.isFinite(stamp) && stamp > 0) {
+                            lastActivity = Math.min(stamp, Date.now());
+                            scheduleIdle();
+                        }
+                    }
+
+                    if (changes[AUTO_LOCK_ENABLED_KEY]) {
+                        autoLockEnabled = changes[AUTO_LOCK_ENABLED_KEY].newValue !== false;
+                        syncAutoLockCopy();
+                        if (autoLockEnabled) scheduleIdle();
+                        else clearIdle();
+                        if (accountSheetOpen) accountRenderSheet();
+                    }
+
+                    if (changes[AUTO_LOCK_MINUTES_KEY]) {
+                        autoLockMinutes = clampAutoLockMinutes(changes[AUTO_LOCK_MINUTES_KEY].newValue);
+                        syncAutoLockCopy();
+                        scheduleIdle();
+                        if (accountSheetOpen) accountRenderSheet();
+                    }
+
+                    if (changes[SITE_APPROVAL_KEY]) {
+                        siteApprovalMode = normalizeSiteApprovalMode(changes[SITE_APPROVAL_KEY].newValue);
+                        approvedDropHosts.clear();
+                        if (accountSheetOpen) accountRenderSheet();
+                    }
+
+                    if (changes[THEME_KEY]) {
+                        const nextTheme = changes[THEME_KEY].newValue;
+                        const pref = nextTheme === 'dark' || nextTheme === 'light' ? nextTheme : 'auto';
+                        if (pref !== themePref) {
+                            setThemePreference(pref, false);
+                            if (accountSheetOpen) accountRenderSheet();
+                        }
                     }
 
                     if (changes[ACTIVE_PROFILE_KEY]) {
