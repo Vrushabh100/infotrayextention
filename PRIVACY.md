@@ -1,6 +1,6 @@
 # Infotray — Privacy Policy
 
-Last updated: 15 December 2026 · Applies to Infotray 2.2.4
+Last updated: 15 December 2026 · Applies to Infotray 2.2.5
 
 Infotray is an encrypted identity vault for desktop Chrome and Edge. Vault fields and files stay
 local and encrypted. An optional Google account adds plan, referral, purchase and bug-report
@@ -25,8 +25,11 @@ what those optional actions send, and what never leaves the device.
   blocks sensitive and file drops on unapproved sites.
 - Profiles open in an in-tray sheet above the vault list; profile names and the active profile stay
   inside the extension.
-- A successful fill is confirmed with a short-lived liquid-glass border around the filled field; no
-  tick or checkmark is drawn.
+- A successful fill is confirmed with the local animation effect selected in Account > Animation
+  effects: Green tick, Simple glow or Glass border, visible for 1 to 5 seconds, with an optional
+  single highlight lap for the glass border. The defaults are Simple glow at 1.3 seconds with the
+  highlight off, and the green tick is drawn only when it is selected. The effects are one-shot,
+  are removed when they end, and make no API call.
 - Settings can be exported and imported with or without the encrypted vault fields. The export
   includes fields when the vault is unlocked; importing or restoring them requires the master
   password, and the exported fields stay AES-GCM sealed.
@@ -51,13 +54,14 @@ the encrypted vault blob:
 - Encrypted vault bytes, KDF salt and IV. The ciphertext is the only copy of the vault contents.
 
 It also stores small preferences in `chrome.storage.local`: the active profile id, your theme
-choice, the auto-lock on/off state and timeout, the site-approval mode, tray geometry, a random
-extension device id, local usage counters, and the encrypted account session. Profiles are shown in
-an in-tray sheet; profile names and the active profile id never leave the extension. The account
-session is stored under `infotray_auth_enc_v1`, is sealed with the same non-extractable device key as
-the vault, and is separate from the vault: it cannot decrypt vault contents and the vault cannot be
-used as a session. The session also records when the plan was last checked; it is encrypted with the
-same device key.
+choice, the auto-lock on/off state and timeout, the site-approval mode, the fill-feedback
+preference (style, duration and highlight), tray geometry, a random extension device id, local
+usage counters, and the encrypted account session. Profiles are shown in an in-tray sheet; profile
+names and the active profile id never leave the extension. The account session is stored under
+`infotray_auth_enc_v1`, is sealed with the same non-extractable device key as the vault, and is
+separate from the vault: it cannot decrypt vault contents and the vault cannot be used as a
+session. The session also records when the plan was last checked; it is encrypted with the same
+device key.
 
 A non-extractable AES-GCM **device key** is stored in the extension's IndexedDB and used to seal the
 stored vault and account session. The key cannot be exported by page scripts; it stays in this
@@ -136,7 +140,8 @@ version live in `config.js`. The pinned extension ID
 
 The vault and fill engine contain no analytics, advertising, remote configuration or telemetry and
 do not load remote code. The only external component in that path is the vendored, packaged
-liquid-glass rendering engine (`liquid-glass.js`), which runs locally.
+liquid-glass rendering engine (`liquid-glass.js`), which runs locally. The fill-feedback engine
+(`glassfx.js`) and the glow and tick effects also run locally and make no network requests.
 
 Network access exists only for the optional account actions listed above. The backend is
 `https://infotrayserver-1.onrender.com`. Google sign-in is handled by Google. Pro checkout opens the
@@ -150,6 +155,8 @@ its own analytics; those tags do not run in the extension.
   (master password required), or delete the extension to remove all of its local data. Exports are
   deliberately portable (not device-bound).
 - Sign out at any time to clear the encrypted account session from the extension.
+- Choose Green tick, Simple glow or Glass border, a 1–5 second duration and an optional single
+  highlight lap in Account > Animation effects.
 - Lock the vault at any time; the key is erased from memory immediately.
 - Choose a 1–120 minute auto-lock timeout, or turn auto-lock off, in Account > Security. The header
   lock icon always locks the vault immediately.

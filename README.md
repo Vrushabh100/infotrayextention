@@ -1,4 +1,4 @@
-# Infotray 2.2.4
+# Infotray 2.2.5
 
 Encrypted identity vault with secure in-page autofill. A floating glass tray that stays out of
 the way until you need it: open it with `Alt + I` (or the toolbar button), then drag a saved field
@@ -6,18 +6,20 @@ straight onto any form input.
 
 ![Infotray](store/screenshot-light-1280x800.png)
 
-Infotray 2.2.4 is an interface and settings-portability release on the 2.2.3 baseline. Profiles
-open in an in-tray sheet, the account sheet has a permanent Sign in or Sign out footer with plan
-actions, the Pro ring is a static glow, and Settings data can export and import encrypted vault
-fields as well as local preferences. Fills confirm with a liquid-glass border instead of a green
-tick. The vault, field values and files stay on the device. An optional Google account adds plan,
-referral, purchase and bug-report features; those actions contact the Infotray backend explicitly
-and never receive vault contents. The website is download-only.
+Infotray 2.2.5 adds Account > Animation effects: choose Green tick, Simple glow or Glass border,
+set the visible duration from 1 to 5 seconds, add one highlight lap to the glass border, and
+preview on a Dark or Light page. The defaults are Simple glow for 1.3 seconds with the highlight
+off. Every effect is local and one-shot, removed when it ends, and makes no API call. The 2.2.4
+account footer, in-tray profiles sheet, static Pro ring and settings export/import remain. The
+vault, field values and files stay on the device. An optional Google account adds plan, referral,
+purchase and bug-report features; those actions contact the Infotray backend only when you start
+them and never receive vault contents. The website is download-only.
 
 ## Highlights
 
 - **Liquid-glass tray** — floating, full-height glass panel built with a real `feDisplacementMap`
-  refraction engine (vendored `liquid-glass.js`), not flat CSS blur.
+  refraction engine (vendored `liquid-glass.js`), not flat CSS blur. The optional fill border uses
+  the reference-exact `glassfx.js` engine.
 - **Encrypted at rest** — vault is sealed with AES-GCM 256; the key comes from PBKDF2-SHA256
   (600,000 iterations for new vaults) and lives only in `chrome.storage.session` (memory only).
 - **Device-bound keys** — a second, non-extractable AES key in IndexedDB wraps the vault. Copying
@@ -54,8 +56,12 @@ and never receive vault contents. The website is download-only.
 - **Optional account** — the account sheet supports Google sign-in, plan and usage display,
   referral codes, the one-time Pro purchase and bug reports. These actions run only when started
   by the user.
-- **Liquid-glass fill** — a successful fill draws a short-lived glass border around the target
-  field. There is no green tick or checkmark.
+- **Animation effects** — Account > Animation effects chooses the filled-field confirmation:
+  **Green tick**, **Simple glow** (the default, 1.3 seconds) or **Glass border**. Duration runs
+  1–5 seconds, one optional highlight lap applies to the glass border, and the Dark/Light preview
+  has **Preview** and **Replay**. The green tick is drawn only when it is selected. All effects
+  are local and one-shot and are removed when they end; the glass border is a static ring with a
+  short opacity fade, no filters and no loop.
 - **Light / dark / auto** — follows the OS theme unless you pick one; the choice is remembered.
 - **Undo and auto-lock** — undo the last add, edit or delete; the vault locks itself after
   10 minutes of inactivity by default. Account > Security sets the timeout from 1 to 120 minutes
@@ -68,7 +74,7 @@ and never receive vault contents. The website is download-only.
 3. Choose **Load unpacked** and select the `extension/` folder of this repository.
 4. Pin the Infotray icon, or press `Alt + I` on any normal web page.
 
-The extension has no build step: `extension/` is the shippable folder. Version 2.2.4 pins the
+The extension has no build step: `extension/` is the shippable folder. Version 2.2.5 pins the
 extension ID `plhfdejgildalnehgcmpiaoajooedgpc` with the manifest `key` so the Google OAuth
 redirect URI stays stable across installs.
 
@@ -219,20 +225,21 @@ those actions; it never sends vault contents. The website is download-only.
 | `extension/background.js` | Crypto service worker, account API bridge, Google OAuth, plan and usage |
 | `extension/config.js` | Public backend URL, Google OAuth client ID and version |
 | `extension/liquid-glass.js` | Vendored liquid-glass refraction engine |
+| `extension/glassfx.js` | Reference-exact glass-border fill feedback engine |
 | `extension/manifest.json` | MV3 manifest, pinned key, icons, permissions, `Alt+I` command |
-| `dist/` | Upload-ready release ZIPs, including `infotray-2.2.4.zip` |
+| `dist/` | Upload-ready release ZIPs, including `infotray-2.2.5.zip` |
 | `store/` | Listing copy and 1280×800 screenshots |
 
 ## Packaging for the store
 
-The 2.2.4 upload bundle is produced from the `extension/` folder so `manifest.json` is at the ZIP
+The 2.2.5 upload bundle is produced from the `extension/` folder so `manifest.json` is at the ZIP
 root:
 
 ```powershell
 $src = "extension"
-$zip = "dist\infotray-2.2.4.zip"
+$zip = "dist\infotray-2.2.5.zip"
 Add-Type -AssemblyName System.IO.Compression
-$files = @("manifest.json","config.js","background.js","content.js","liquid-glass.js",
+$files = @("manifest.json","config.js","background.js","content.js","glassfx.js","liquid-glass.js",
            "icons/icon16.png","icons/icon48.png","icons/icon128.png")
 $fs = [System.IO.File]::Open((Join-Path $PWD $zip), [System.IO.FileMode]::Create)
 $za = New-Object System.IO.Compression.ZipArchive($fs, [System.IO.Compression.ZipArchiveMode]::Create, $false)
@@ -242,19 +249,19 @@ foreach ($rel in $files) {
   try { $in.CopyTo($out) } finally { $in.Dispose(); $out.Dispose() }
 }
 $za.Dispose(); $fs.Dispose()
-Get-FileHash .\dist\infotray-2.2.4.zip -Algorithm SHA256
+Get-FileHash .\dist\infotray-2.2.5.zip -Algorithm SHA256
 ```
 
 The archive contains `manifest.json` at its root, as both Chrome Web Store and Edge Add-ons expect.
 
-Current 2.2.4 artifact:
+Current 2.2.5 artifact:
 
 | Value | Result |
 |---|---|
-| File | `dist/infotray-2.2.4.zip` |
-| Exact size | 94,933 bytes |
-| SHA-256 | `D14AC59CA481FEA3B89853F8E510A0A9AB08F84A7F332E819FA103E551E78B3C` |
-| Entries | 8, including `manifest.json`, `config.js`, `background.js`, `content.js`, `liquid-glass.js` and the three icons |
+| File | `dist/infotray-2.2.5.zip` |
+| Exact size | 103,089 bytes |
+| SHA-256 | `77236CF4BB293349196B4C27DFAB1142507E63820DBCE399F3877F2730C19B4C` |
+| Entries | 9, including `manifest.json`, `config.js`, `background.js`, `content.js`, `glassfx.js`, `liquid-glass.js` and the three icons |
 
 Release values are also recorded in the root release notes and `docs/VERSION-TRACKING.md`.
 
@@ -276,6 +283,24 @@ Store checklist:
 - [x] Website is download-only
 
 ## Changelog
+
+### Infotray 2.2.5 — 15 December 2026
+
+Animation-effects release. The vault format, cryptography, permissions, host permissions, network
+behavior and pinned extension ID are unchanged.
+
+- **Account > Animation effects.** Choose Green tick, Simple glow or Glass border for the
+  filled-field confirmation. Set the visible duration from 1 to 5 seconds, add one highlight lap
+  to the glass border, and preview on a Dark or Light page with **Preview** and **Replay**.
+- **Defaults.** Simple glow for 1.3 seconds with the highlight off. The green tick is drawn only
+  when it is the selected style.
+- **Reference-exact glass engine.** Added `extension/glassfx.js`. The glass border is a static
+  ring with a short opacity fade: no filters, no backdrop filter and no loop. The glow and tick
+  match the reference.
+- **Local and one-shot.** Every effect is created only for a real drop or a preview, removed when
+  it ends, and makes no API call. The preference is stored locally.
+- Rebuilt the release package as `infotray-2.2.5.zip` with `manifest.json` at the ZIP root. The
+  archive has 9 entries, including `glassfx.js`.
 
 ### Infotray 2.2.4 — 15 December 2026
 

@@ -16,3 +16,4 @@ client_secret_*.json
 !dist/infotray-2.2.2.zip
 !dist/infotray-2.2.3.zip
 !dist/infotray-2.2.4.zip
+!dist/infotray-2.2.5.zip

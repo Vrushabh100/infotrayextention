@@ -2,6 +2,24 @@
 
 All notable changes to Infotray. The extension version is the manifest version.
 
+## Infotray 2.2.5 — 15 December 2026
+
+Animation-effects release. The vault format, cryptography, permissions, host permissions, network
+behavior and pinned extension ID are unchanged.
+
+- Added Account > Animation effects. Choose **Green tick**, **Simple glow** or **Glass border** for
+  the filled-field confirmation, set the visible duration from 1 to 5 seconds, add one highlight lap
+  to the glass border, and preview on a Dark or Light page with **Preview** and **Replay**.
+- Defaults are Simple glow at 1.3 seconds with the highlight off. The green tick is drawn only when
+  it is the selected style.
+- Added `extension/glassfx.js`, the reference-exact glass-border engine. The border is a static ring
+  with a short opacity fade: no filters, no backdrop filter and no loop. The glow and tick match the
+  reference.
+- Effects are local and one-shot: created only for a real drop or a preview, removed when the effect
+  ends, and no API call is made. The preference is stored locally.
+- Rebuilt the release package as `infotray-2.2.5.zip` with `manifest.json` at the ZIP root. The
+  archive has 9 entries, including `glassfx.js`.
+
 ## Infotray 2.2.4 — 15 December 2026
 
 Interface and settings-portability release. The vault format, cryptography, permissions, host

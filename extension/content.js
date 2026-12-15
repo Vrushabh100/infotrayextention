@@ -39,10 +39,19 @@
     const AUTO_LOCK_ENABLED_KEY = 'infotray_auto_lock_enabled';
     const AUTO_LOCK_MINUTES_KEY = 'infotray_auto_lock_minutes';
     const SITE_APPROVAL_KEY = 'infotray_site_approval_mode';
+    const FILL_FEEDBACK_KEY = 'infotray_fill_feedback';
     const AUTO_LOCK_DEFAULT_MINUTES = 10;
     const AUTO_LOCK_MIN_MINUTES = 1;
     const AUTO_LOCK_MAX_MINUTES = 120;
     const SITE_APPROVAL_MODES = ['ask', 'auto', 'never'];
+    const FILL_FEEDBACK_STYLES = ['glass', 'glow', 'tick'];
+    const FILL_FEEDBACK_DEFAULT = {
+        style: 'glow',
+        durationMs: 1300,
+        shine: false
+    };
+    const FILL_FEEDBACK_MIN_MS = 1000;
+    const FILL_FEEDBACK_MAX_MS = 5000;
     const DRAG_THRESHOLD = 6;
     const MAX_FILE_BYTES = 2.5 * 1024 * 1024;
     const VAULT_KEY = 'infotray_vault_enc_v1';
@@ -54,6 +63,11 @@
     let autoLockEnabled = true;
     let autoLockMinutes = AUTO_LOCK_DEFAULT_MINUTES;
     let siteApprovalMode = 'ask';
+    let fillFeedback = {
+        style: FILL_FEEDBACK_DEFAULT.style,
+        durationMs: FILL_FEEDBACK_DEFAULT.durationMs,
+        shine: FILL_FEEDBACK_DEFAULT.shine
+    };
 
     function clampAutoLockMinutes(value) {
         if (typeof value === 'boolean' || value == null || String(value).trim() === '') {
@@ -66,6 +80,53 @@
 
     function normalizeSiteApprovalMode(value) {
         return SITE_APPROVAL_MODES.indexOf(value) !== -1 ? value : 'ask';
+    }
+
+    function clampFillFeedbackDuration(value) {
+        if (typeof value === 'boolean' || value == null || String(value).trim() === '') {
+            return FILL_FEEDBACK_DEFAULT.durationMs;
+        }
+        const number = Number(value);
+        if (!Number.isFinite(number)) return FILL_FEEDBACK_DEFAULT.durationMs;
+        return Math.max(FILL_FEEDBACK_MIN_MS, Math.min(FILL_FEEDBACK_MAX_MS, Math.round(number)));
+    }
+
+    function normalizeFillFeedback(value) {
+        const source = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+        return {
+            style: FILL_FEEDBACK_STYLES.indexOf(source.style) !== -1
+                ? source.style
+                : FILL_FEEDBACK_DEFAULT.style,
+            durationMs: source.durationMs == null
+                ? FILL_FEEDBACK_DEFAULT.durationMs
+                : clampFillFeedbackDuration(source.durationMs),
+            shine: typeof source.shine === 'boolean'
+                ? source.shine
+                : FILL_FEEDBACK_DEFAULT.shine
+        };
+    }
+
+    function getFillFeedback() {
+        return {
+            style: fillFeedback.style,
+            durationMs: fillFeedback.durationMs,
+            shine: fillFeedback.shine
+        };
+    }
+
+    function persistFillFeedback() {
+        try {
+            chrome.storage.local.set({ [FILL_FEEDBACK_KEY]: getFillFeedback() });
+        } catch (_) {
+            /* ignore */
+        }
+    }
+
+    function setFillFeedback(next) {
+        const patch = next && typeof next === 'object' && !Array.isArray(next) ? next : {};
+        fillFeedback = normalizeFillFeedback(Object.assign({}, fillFeedback, patch));
+        persistFillFeedback();
+        return getFillFeedback();
     }
 
     function autoLockIntervalMs() {
@@ -560,110 +621,443 @@
         return null;
     }
 
-    function showFillGlass(node, x, y) {
+    const FILL_FEEDBACK_TICK_SVG = '<svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><circle cx="12" cy="12" r="12" fill="#22b35a"/><path d="M6.8 12.6l3.5 3.5 6.9-7.4" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+    let fillFeedbackCtl = null;
+    let fillFeedbackPreviewSample = null;
+
+    function prefersReducedMotion() {
         try {
-            const target = resolveFillGlassTarget(node, x, y);
-            if (!target) return;
+            return typeof window.matchMedia === 'function'
+                && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        } catch (_) {
+            return false;
+        }
+    }
 
-            const rect = target.rect;
-            const pad = 3;
-            const left = Math.max(0, rect.left - pad);
-            const top = Math.max(0, rect.top - pad);
-            const right = Math.min(window.innerWidth, rect.right + pad);
-            const bottom = Math.min(window.innerHeight, rect.bottom + pad);
-            const width = Math.round(right - left);
-            const height = Math.round(bottom - top);
-            if (width < 2 || height < 2) return;
+    function parseFillFeedbackTone(value) {
+        return value === 'dark' || value === 'light' ? value : '';
+    }
 
-            const overlay = document.createElement('div');
-            overlay.className = 'infotray-fill-glass';
-            overlay.setAttribute('aria-hidden', 'true');
+    function fillFeedbackGlowTone(target, explicit) {
+        const requested = parseFillFeedbackTone(explicit);
+        if (requested) return requested;
 
-            const styles = {
-                position: 'fixed',
-                left: left + 'px',
-                top: top + 'px',
-                width: width + 'px',
-                height: height + 'px',
-                'box-sizing': 'border-box',
-                'border-radius': target.node ? glassBorderRadiusFor(target.node) : '8px',
-                border: '2px solid rgba(255, 255, 255, 0.68)',
-                background: 'linear-gradient(135deg, rgba(255, 255, 255, 0.26), rgba(255, 255, 255, 0.08) 48%, rgba(124, 199, 255, 0.18))',
-                'box-shadow': 'inset 0 1px 0 rgba(255, 255, 255, 0.85), inset 0 0 10px rgba(255, 255, 255, 0.30), inset 0 0 1px rgba(255, 255, 255, 0.75), 0 0 14px rgba(124, 199, 255, 0.40), 0 0 30px rgba(124, 199, 255, 0.20)',
-                'backdrop-filter': 'blur(5px) saturate(140%)',
-                '-webkit-backdrop-filter': 'blur(5px) saturate(140%)',
-                'pointer-events': 'none',
-                'z-index': '2147483647',
-                overflow: 'hidden',
-                'will-change': 'opacity, transform'
-            };
+        const node = target && target.node;
+        for (let scope = node; scope && scope.nodeType === 1; scope = scope.parentElement) {
+            let match = null;
+            try {
+                match = getComputedStyle(scope).backgroundColor.match(/rgba?\(([^)]+)\)/);
+            } catch (_) {
+                match = null;
+            }
+            if (match) {
+                const parts = match[1].split(',').map(parseFloat);
+                if ((parts.length > 3 ? parts[3] : 1) > 0.4) {
+                    return (0.2126 * parts[0] + 0.7152 * parts[1] + 0.0722 * parts[2]) / 255 < 0.5
+                        ? 'dark'
+                        : 'light';
+                }
+            }
+        }
 
-            Object.keys(styles).forEach((key) => {
-                overlay.style.setProperty(key, styles[key], 'important');
-            });
+        try {
+            return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+        } catch (_) {
+            return 'dark';
+        }
+    }
 
-            const shimmer = document.createElement('span');
-            shimmer.className = 'infotray-fill-glass-shimmer';
-            shimmer.setAttribute('aria-hidden', 'true');
-
-            const shimmerStyles = {
-                position: 'absolute',
-                top: '-25%',
-                bottom: '-25%',
-                left: '-40%',
-                width: '38%',
-                'pointer-events': 'none',
-                background: 'linear-gradient(100deg, rgba(255,255,255,0) 0%, rgba(255,255,255,0.14) 28%, rgba(255,255,255,0.72) 50%, rgba(255,255,255,0.14) 72%, rgba(255,255,255,0) 100%)',
-                'will-change': 'transform, opacity'
-            };
-
-            Object.keys(shimmerStyles).forEach((key) => {
-                shimmer.style.setProperty(key, shimmerStyles[key], 'important');
-            });
-
-            overlay.appendChild(shimmer);
-            document.documentElement.appendChild(overlay);
-
-            animateElement(overlay, [
-                { opacity: 0, transform: 'scale(0.985)' },
-                { opacity: 1, transform: 'scale(1)' }
-            ], {
-                duration: 150,
-                easing: 'cubic-bezier(0.2, 0.8, 0.3, 1)',
-                fill: 'both'
-            });
-
-            const shimmerAnimation = animateElement(shimmer, [
-                { transform: 'translateX(-140%) skewX(-16deg)', opacity: 0, offset: 0 },
-                { transform: 'translateX(-80%) skewX(-16deg)', opacity: 1, offset: 0.22 },
-                { transform: 'translateX(300%) skewX(-16deg)', opacity: 1, offset: 0.78 },
-                { transform: 'translateX(380%) skewX(-16deg)', opacity: 0, offset: 1 }
-            ], {
-                duration: 780,
-                delay: 70,
-                easing: 'cubic-bezier(0.3, 0.2, 0.2, 1)',
-                fill: 'both'
-            });
-            if (!shimmerAnimation) shimmer.remove();
-
-            setTimeout(() => {
-                const fade = animateElement(overlay, [{ opacity: 1 }, { opacity: 0 }], {
-                    duration: 180,
-                    easing: 'ease-in',
-                    fill: 'forwards'
-                });
-                if (!fade) overlay.style.opacity = '0';
-                setTimeout(() => {
-                    try {
-                        overlay.remove();
-                    } catch (_) {
-                        /* ignore */
-                    }
-                }, 180);
-            }, 900);
+    function cancelFillFeedback() {
+        const ctl = fillFeedbackCtl;
+        fillFeedbackCtl = null;
+        if (ctl) {
+            try {
+                ctl.cancel();
+            } catch (_) {
+                /* ignore */
+            }
+        }
+        try {
+            if (window.GlassFx && typeof window.GlassFx.cancel === 'function') {
+                window.GlassFx.cancel();
+            }
         } catch (_) {
             /* ignore */
         }
+    }
+
+    function fillFeedbackRect(target, pad) {
+        if (!target) return null;
+        let rect = target.rect;
+        const node = target.node && target.node.isConnected ? target.node : null;
+        if (node && node.getBoundingClientRect) {
+            try {
+                const live = node.getBoundingClientRect();
+                if (live) rect = live;
+            } catch (_) {
+                /* keep the resolved rect */
+            }
+        }
+        if (!rect) return null;
+
+        const left = Math.max(0, rect.left - pad);
+        const top = Math.max(0, rect.top - pad);
+        const right = Math.min(window.innerWidth, rect.right + pad);
+        const bottom = Math.min(window.innerHeight, rect.bottom + pad);
+        const width = Math.round(right - left);
+        const height = Math.round(bottom - top);
+        if (width < 2 || height < 2) return null;
+        return { left, top, width, height };
+    }
+
+    function tickFeedbackRect(target) {
+        if (!target) return null;
+        let rect = target.rect;
+        const node = target.node && target.node.isConnected ? target.node : null;
+        if (node && node.getBoundingClientRect) {
+            try {
+                const live = node.getBoundingClientRect();
+                if (live) rect = live;
+            } catch (_) {
+                /* keep the resolved rect */
+            }
+        }
+        if (!rect) return null;
+
+        const left = Math.min(
+            Math.max(0, rect.right - 14 - 24),
+            Math.max(0, window.innerWidth - 24)
+        );
+        const top = Math.min(
+            Math.max(0, rect.top + (rect.height / 2) - 12),
+            Math.max(0, window.innerHeight - 24)
+        );
+        return { left, top };
+    }
+
+    function runLocalFillEffect(host, frames, place, durationMs, easing) {
+        document.documentElement.appendChild(host);
+        place();
+
+        const onPlace = () => {
+            place();
+        };
+        window.addEventListener('scroll', onPlace, { capture: true, passive: true });
+        window.addEventListener('resize', onPlace, { passive: true });
+
+        let killTimer = 0;
+        const animations = [];
+        const animation = animateElement(host, frames, {
+            duration: durationMs,
+            fill: 'both',
+            easing: easing || 'ease-out'
+        });
+        if (animation) animations.push(animation);
+        else host.style.setProperty('opacity', '1', 'important');
+
+        const ctl = {
+            done: false,
+            cancel() {
+                if (ctl.done) return;
+                ctl.done = true;
+                if (killTimer) {
+                    clearTimeout(killTimer);
+                    killTimer = 0;
+                }
+                window.removeEventListener('scroll', onPlace, true);
+                window.removeEventListener('resize', onPlace);
+                animations.forEach((item) => {
+                    try {
+                        item.cancel();
+                    } catch (_) {
+                        /* ignore */
+                    }
+                });
+                try {
+                    host.remove();
+                } catch (_) {
+                    /* ignore */
+                }
+                if (fillFeedbackCtl === ctl) fillFeedbackCtl = null;
+            }
+        };
+
+        fillFeedbackCtl = ctl;
+        killTimer = setTimeout(() => ctl.cancel(), durationMs + 200);
+        if (animations.length) {
+            Promise.all(animations.map((item) => item.finished)).then(
+                () => ctl.cancel(),
+                () => {}
+            );
+        }
+        return ctl;
+    }
+
+    function showFillGlow(target, durationMs, tone) {
+        const box = fillFeedbackRect(target, 1);
+        if (!box) return null;
+
+        const overlay = document.createElement('div');
+        overlay.className = 'infotray-fill-glow';
+        overlay.setAttribute('aria-hidden', 'true');
+
+        const theme = fillFeedbackGlowTone(target, tone);
+        const c2 = theme === 'dark' ? '255,255,255' : '100,115,140';
+        const hc = theme === 'dark' ? '150,205,255' : '60,100,170';
+
+        const styles = {
+            '--c2': c2,
+            '--hc': hc,
+            position: 'fixed',
+            left: box.left + 'px',
+            top: box.top + 'px',
+            width: box.width + 'px',
+            height: box.height + 'px',
+            'box-sizing': 'border-box',
+            'border-radius': target.node ? glassBorderRadiusFor(target.node) : '8px',
+            border: '1.5px solid rgba(255, 255, 255, 0.78)',
+            'box-shadow': '0 0 0 1px rgba(var(--c2), 0.12), 0 0 22px rgba(var(--hc), 0.45), inset 0 0 18px rgba(var(--c2), 0.14)',
+            '-webkit-backdrop-filter': 'blur(5px)',
+            'backdrop-filter': 'blur(5px)',
+            'pointer-events': 'none',
+            'z-index': '2147483646',
+            opacity: '0'
+        };
+
+        Object.keys(styles).forEach((key) => {
+            overlay.style.setProperty(key, styles[key], 'important');
+        });
+
+        const place = () => {
+            const live = fillFeedbackRect(target, 1);
+            if (!live) return;
+            overlay.style.setProperty('left', live.left + 'px', 'important');
+            overlay.style.setProperty('top', live.top + 'px', 'important');
+            overlay.style.setProperty('width', live.width + 'px', 'important');
+            overlay.style.setProperty('height', live.height + 'px', 'important');
+        };
+
+        const frames = [
+            { opacity: 0 },
+            { offset: 0.06, opacity: 1 },
+            { offset: 0.9, opacity: 1 },
+            { opacity: 0 }
+        ];
+
+        return runLocalFillEffect(overlay, frames, place, durationMs, 'ease-in-out');
+    }
+
+    function showFillTick(target, durationMs) {
+        const position = tickFeedbackRect(target);
+        if (!position) return null;
+
+        const tick = document.createElement('div');
+        tick.className = 'infotray-fill-tick';
+        tick.setAttribute('aria-hidden', 'true');
+        tick.innerHTML = FILL_FEEDBACK_TICK_SVG;
+
+        const styles = {
+            position: 'fixed',
+            left: position.left + 'px',
+            top: position.top + 'px',
+            width: '24px',
+            height: '24px',
+            'line-height': '0',
+            'pointer-events': 'none',
+            'z-index': '2147483647',
+            opacity: '0',
+            'will-change': 'opacity, transform'
+        };
+
+        Object.keys(styles).forEach((key) => {
+            tick.style.setProperty(key, styles[key], 'important');
+        });
+
+        const place = () => {
+            const live = tickFeedbackRect(target);
+            if (!live) return;
+            tick.style.setProperty('left', live.left + 'px', 'important');
+            tick.style.setProperty('top', live.top + 'px', 'important');
+        };
+
+        const frames = prefersReducedMotion()
+            ? [
+                { opacity: 0 },
+                { offset: 0.06, opacity: 1 },
+                { offset: 0.92, opacity: 1 },
+                { opacity: 0 }
+            ]
+            : [
+                { opacity: 0, transform: 'scale(0.8)' },
+                { offset: 0.06, opacity: 1, transform: 'scale(1.18)' },
+                { offset: 0.1, opacity: 1, transform: 'scale(1)' },
+                { offset: 0.92, opacity: 1, transform: 'scale(1)' },
+                { opacity: 0, transform: 'scale(1)' }
+            ];
+
+        return runLocalFillEffect(tick, frames, place, durationMs);
+    }
+
+    function showFillFeedback(node, x, y, options) {
+        try {
+            const opts = options && typeof options === 'object' ? options : {};
+            cancelFillFeedback();
+
+            if (document.hidden) return null;
+
+            const target = resolveFillGlassTarget(node, x, y);
+            if (!target) return null;
+
+            const preview = !!opts.preview;
+            const requestedStyle = preview && FILL_FEEDBACK_STYLES.indexOf(opts.style) !== -1
+                ? opts.style
+                : fillFeedback.style;
+            const style = FILL_FEEDBACK_STYLES.indexOf(requestedStyle) !== -1
+                ? requestedStyle
+                : FILL_FEEDBACK_DEFAULT.style;
+            const durationMs = preview && opts.durationMs != null
+                ? clampFillFeedbackDuration(opts.durationMs)
+                : fillFeedback.durationMs;
+            const shine = preview && typeof opts.shine === 'boolean'
+                ? opts.shine
+                : fillFeedback.shine;
+            const tone = opts.tone === 'dark' || opts.tone === 'light' ? opts.tone : undefined;
+
+            if (style === 'glass') {
+                const glassFx = window.GlassFx;
+                if (glassFx && typeof glassFx.play === 'function'
+                    && target.node && target.node.nodeType === 1) {
+                    let glassCtl = null;
+                    try {
+                        glassCtl = glassFx.play(target.node, {
+                            duration: durationMs,
+                            shine: Boolean(shine),
+                            tone
+                        });
+                    } catch (_) {
+                        glassCtl = null;
+                    }
+                    if (glassCtl) {
+                        fillFeedbackCtl = {
+                            cancel() {
+                                try {
+                                    glassCtl.cancel();
+                                } catch (_) {
+                                    /* ignore */
+                                }
+                            }
+                        };
+                        return glassCtl;
+                    }
+                }
+                return showFillGlow(target, durationMs, tone);
+            }
+
+            if (style === 'glow') return showFillGlow(target, durationMs, tone);
+            return showFillTick(target, durationMs);
+        } catch (_) {
+            return null;
+        }
+    }
+
+    function liftPreviewEffectHosts(anchor) {
+        try {
+            const rootNode = anchor && anchor.getRootNode ? anchor.getRootNode() : null;
+            if (!rootNode || rootNode.nodeType !== 11) return;
+            const rootEl = rootNode.getElementById ? rootNode.getElementById('it-root') : null;
+            if (!rootEl) return;
+            const hosts = document.querySelectorAll(
+                '.infotray-fill-glow, .infotray-fill-tick, [data-infotray-fx]'
+            );
+            hosts.forEach((host) => {
+                if (host.parentNode !== document.documentElement) return;
+                try {
+                    rootEl.appendChild(host);
+                } catch (_) {
+                    /* ignore */
+                }
+            });
+        } catch (_) {
+            /* ignore */
+        }
+    }
+
+    function previewFillFeedback(nodeOrOptions, maybeOptions) {
+        let node = nodeOrOptions && nodeOrOptions.nodeType === 1 ? nodeOrOptions : null;
+        let opts;
+        if (node) {
+            opts = maybeOptions && typeof maybeOptions === 'object' ? maybeOptions : {};
+        } else if (typeof nodeOrOptions === 'string') {
+            opts = { style: nodeOrOptions };
+        } else {
+            opts = nodeOrOptions && typeof nodeOrOptions === 'object' ? nodeOrOptions : {};
+        }
+
+        const style = FILL_FEEDBACK_STYLES.indexOf(opts.style) !== -1
+            ? opts.style
+            : fillFeedback.style;
+        const durationMs = clampFillFeedbackDuration(
+            opts.durationMs == null ? fillFeedback.durationMs : opts.durationMs
+        );
+        const shine = typeof opts.shine === 'boolean' ? opts.shine : fillFeedback.shine;
+
+        if (fillFeedbackPreviewSample && fillFeedbackPreviewSample !== node) {
+            try {
+                fillFeedbackPreviewSample.remove();
+            } catch (_) {
+                /* ignore */
+            }
+            fillFeedbackPreviewSample = null;
+        }
+
+        let sample = null;
+        if (!node || !node.isConnected) {
+            sample = document.createElement('div');
+            sample.className = 'infotray-fill-preview';
+            sample.setAttribute('aria-hidden', 'true');
+            sample.style.cssText = 'position:fixed;left:50%;top:50%;width:240px;height:44px;transform:translate(-50%,-50%);border-radius:10px;border:1px solid rgba(120,145,180,0.45);background:rgba(120,145,180,0.12);pointer-events:none;z-index:2147483645;box-sizing:border-box';
+            document.documentElement.appendChild(sample);
+            fillFeedbackPreviewSample = sample;
+            node = sample;
+        }
+
+        const rect = node.getBoundingClientRect();
+        const x = rect.left + (rect.width / 2);
+        const y = rect.top + (rect.height / 2);
+        showFillFeedback(node, x, y, {
+            preview: true,
+            style,
+            durationMs,
+            shine,
+            tone: opts.tone
+        });
+        liftPreviewEffectHosts(node);
+
+        if (sample) {
+            setTimeout(() => {
+                if (fillFeedbackPreviewSample === sample) fillFeedbackPreviewSample = null;
+                try {
+                    sample.remove();
+                } catch (_) {
+                    /* ignore */
+                }
+            }, durationMs + 400);
+        }
+
+        return { style, durationMs, shine };
+    }
+
+    try {
+        window.InfotrayFillFeedback = {
+            get: getFillFeedback,
+            set: setFillFeedback,
+            preview: previewFillFeedback,
+            show: showFillFeedback,
+            cancel: cancelFillFeedback
+        };
+    } catch (_) {
+        /* ignore */
     }
 
     function setNativeValue(node, value, prototype) {
@@ -1104,7 +1498,7 @@
                 result = { ok: false, reason: 'not-supported' };
             }
 
-            if (result && result.ok) showFillGlass(target, lastX, lastY);
+            if (result && result.ok) showFillFeedback(target, lastX, lastY);
 
             report(
                 { session: capturedSession, label: payload.label },
@@ -1161,7 +1555,7 @@
                 }
 
                 return fillTarget(target, data).then((result) => {
-                    if (result && result.ok) showFillGlass(target, x, y);
+                    if (result && result.ok) showFillFeedback(target, x, y);
                     if (sessionId) {
                         report(
                             { session: sessionId, label: data.label },
@@ -1249,6 +1643,7 @@
         pencil: '<path d="M4 20h4L19.6 8.4a2.1 2.1 0 0 0-3-3L5 17z"/><path d="m14.6 6 3.9 3.9"/>',
         trash: '<path d="M4 7h16"/><path d="M9 7V4.6h6V7"/><path d="M6.2 7 7.2 20h9.6L17.8 7"/><path d="M10.2 11v5.4"/><path d="M13.8 11v5.4"/>',
         star: '<path d="M12 3.4l2.6 5.4 5.9.8-4.3 4.2 1 5.9L12 17l-5.2 2.7 1-5.9-4.3-4.2 5.9-.8z"/>',
+        sparkles: '<path d="M11.6 3.2l1.5 4 4 1.5-4 1.5-1.5 4-1.5-4-4-1.5 4-1.5z"/><path d="M18.2 14.6v3.2"/><path d="M16.6 16.2h3.2"/><path d="M6 4v2.2"/><path d="M4.9 5.1h2.2"/>',
         download: '<path d="M12 3.5v11"/><path d="m7.5 10 4.5 4.5 4.5-4.5"/><path d="M5 20h14"/>',
         upload: '<path d="M12 20V9"/><path d="m7.5 13.5 4.5-4.5 4.5 4.5"/><path d="M5 4h14"/>',
         check: '<path d="m5 12.5 4.5 4.5L19 7"/>',
@@ -2133,6 +2528,103 @@
         .acct-segmented-wide { width: 100%; }
         .acct-segmented-wide .acct-seg-btn { flex: 1; padding: 5px 4px; }
 
+        .acct-effects-card { display: flex; flex-direction: column; gap: 6px; }
+        .acct-effects-label { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+        .acct-effects-label .acct-row-sub { font-size: 8.2px; }
+
+        .acct-effects-range-row { display: flex; align-items: center; gap: 8px; }
+        #it-root .acct-range {
+            -webkit-appearance: none;
+            appearance: none;
+            flex: 1;
+            min-width: 0;
+            height: 16px;
+            margin: 0;
+            padding: 0;
+            background: transparent;
+            cursor: pointer;
+        }
+        #it-root .acct-range::-webkit-slider-runnable-track {
+            height: 3px;
+            border-radius: 2px;
+            background: var(--line);
+        }
+        #it-root .acct-range::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            width: 12px;
+            height: 12px;
+            margin-top: -4.5px;
+            border: 1px solid var(--fg);
+            border-radius: 50%;
+            background: var(--sheet-bg);
+            box-shadow: 0 0 0 2px var(--sheet-bg);
+            cursor: pointer;
+        }
+        #it-root .acct-range::-moz-range-track {
+            height: 3px;
+            border-radius: 2px;
+            background: var(--line);
+        }
+        #it-root .acct-range::-moz-range-thumb {
+            width: 10px;
+            height: 10px;
+            border: 1px solid var(--fg);
+            border-radius: 50%;
+            background: var(--sheet-bg);
+            cursor: pointer;
+        }
+        #it-root .acct-range:focus { outline: none; }
+        #it-root .acct-range:focus-visible { outline: 1px solid var(--fg); outline-offset: 2px; }
+        #it-root .acct-range:disabled { opacity: 0.4; cursor: not-allowed; }
+
+        .acct-range-val {
+            flex: 0 0 auto;
+            min-width: 34px;
+            text-align: right;
+            font-size: 9.5px;
+            font-weight: 750;
+            line-height: 1;
+            font-variant-numeric: tabular-nums;
+        }
+
+        .acct-preview-card { display: flex; flex-direction: column; gap: 6px; }
+        .acct-preview-stage {
+            padding: 14px 12px;
+            border: 1px solid var(--line);
+            border-radius: 3px;
+            transition: background 0.16s ease, border-color 0.16s ease;
+        }
+        .acct-preview-stage.dark { background: #0d1219; border-color: rgba(255, 255, 255, 0.16); }
+        .acct-preview-stage.light { background: #eef2f7; border-color: rgba(15, 23, 42, 0.16); }
+        .acct-preview-field {
+            width: 100%;
+            padding: 7px 9px;
+            border-radius: 7px;
+            font-size: 10px;
+            font-weight: 600;
+            line-height: 1.2;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+        .acct-preview-stage.dark .acct-preview-field {
+            color: #e7edf6;
+            background: #171e28;
+            border: 1px solid rgba(255, 255, 255, 0.24);
+        }
+        .acct-preview-stage.light .acct-preview-field {
+            color: #202b3a;
+            background: #ffffff;
+            border: 1px solid rgba(25, 35, 50, 0.18);
+        }
+        #it-root .acct-effects-actions { display: flex; gap: 4px; }
+        #it-root .acct-effects-actions .it-primary-btn {
+            flex: 1;
+            padding: 7px 8px;
+            font-size: 9.5px;
+            border-radius: 3px;
+        }
+
         .acct-setting-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
         .acct-setting-row + .acct-setting-row { margin-top: 6px; }
         .acct-toggle { display: flex; align-items: center; gap: 5px; flex: 0 0 auto; }
@@ -2173,6 +2665,8 @@
             background: var(--fg);
             filter: brightness(1.08);
         }
+
+        #it-root .acct-switch:disabled { opacity: 0.4; cursor: not-allowed; }
 
         .acct-minute-controls { display: flex; align-items: center; gap: 4px; flex: 0 0 auto; }
 
@@ -6139,10 +6633,11 @@
             }
         }
 
-        const ACCOUNT_VIEWS = ['home', 'settings', 'login', 'referral', 'plans', 'bug', 'about'];
+        const ACCOUNT_VIEWS = ['home', 'settings', 'effects', 'login', 'referral', 'plans', 'bug', 'about'];
         const ACCOUNT_VIEW_TITLES = {
             home: 'Account',
             settings: 'Settings',
+            effects: 'Animation effects',
             login: 'Sign in',
             referral: 'Referral code',
             plans: 'Plans',
@@ -6184,6 +6679,11 @@
         let accountReferral = '';
         let accountReferralInput = '';
         let accountBugDraft = '';
+        let accountEffectsPreviewTone = 'dark';
+        let accountEffectsPreviewField = null;
+        let accountEffectsPreviewTimer = 0;
+        let accountEffectsPreviewToken = 0;
+        let accountEffectsReturnView = 'home';
 
         function accountSignedIn() {
             return accountState.signedIn === true;
@@ -6844,6 +7344,260 @@
             return card;
         }
 
+        function accountEffectsStyleLabel(style) {
+            if (style === 'tick') return 'Green tick';
+            if (style === 'glass') return 'Glass border';
+            return 'Simple glow';
+        }
+
+        function accountEffectsDurationLabel(durationMs) {
+            const seconds = clampFillFeedbackDuration(durationMs) / 1000;
+            return seconds.toFixed(1) + ' s';
+        }
+
+        function accountEffectsSummaryText() {
+            return 'Choose how a filled field confirms the drop. Current: '
+                + accountEffectsStyleLabel(fillFeedback.style)
+                + ' · ' + accountEffectsDurationLabel(fillFeedback.durationMs) + '.';
+        }
+
+        function accountCancelEffectsPreview() {
+            accountEffectsPreviewToken += 1;
+            if (accountEffectsPreviewTimer) {
+                clearTimeout(accountEffectsPreviewTimer);
+                accountEffectsPreviewTimer = 0;
+            }
+            accountEffectsPreviewField = null;
+            cancelFillFeedback();
+        }
+
+        function accountEffectsPreviewInView() {
+            const field = accountEffectsPreviewField;
+            if (!field || !field.isConnected || !accountSheetBody) return false;
+            const fieldRect = field.getBoundingClientRect();
+            const bodyRect = accountSheetBody.getBoundingClientRect();
+            return fieldRect.top >= bodyRect.top - 2 && fieldRect.bottom <= bodyRect.bottom + 2;
+        }
+
+        function accountRevealEffectsPreview() {
+            const field = accountEffectsPreviewField;
+            if (!field || !field.isConnected) return;
+            try {
+                field.scrollIntoView({ block: 'nearest' });
+            } catch (_) {
+                /* ignore */
+            }
+        }
+
+        function accountScheduleEffectsPreview(delay, force) {
+            accountEffectsPreviewToken += 1;
+            const token = accountEffectsPreviewToken;
+            if (accountEffectsPreviewTimer) clearTimeout(accountEffectsPreviewTimer);
+            accountEffectsPreviewTimer = setTimeout(() => {
+                accountEffectsPreviewTimer = 0;
+                if (token !== accountEffectsPreviewToken) return;
+                if (!accountSheetOpen || accountView !== 'effects') return;
+                if (!force && !accountEffectsPreviewInView()) return;
+                const field = accountEffectsPreviewField;
+                if (!field || !field.isConnected) return;
+                previewFillFeedback(field, { tone: accountEffectsPreviewTone });
+            }, delay == null ? 30 : delay);
+        }
+
+        function accountEffectsStyleCard() {
+            const card = el('div', 'acct-card acct-card-pad acct-effects-card');
+            const segmented = el('div', 'acct-segmented acct-segmented-wide');
+            [
+                ['tick', 'Green tick'],
+                ['glow', 'Simple glow'],
+                ['glass', 'Glass border']
+            ].forEach(([style, label]) => {
+                const active = fillFeedback.style === style;
+                const button = el('button', 'acct-seg-btn' + (active ? ' active' : ''), label);
+                button.type = 'button';
+                button.setAttribute('aria-pressed', active ? 'true' : 'false');
+                button.addEventListener('click', (event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    if (fillFeedback.style === style) return;
+                    accountCancelEffectsPreview();
+                    setFillFeedback({ style });
+                    accountRenderSheet();
+                    accountScheduleEffectsPreview();
+                });
+                segmented.appendChild(button);
+            });
+            card.appendChild(segmented);
+            card.appendChild(el(
+                'p',
+                'acct-hint',
+                'Simple glow is the default. Glass border draws the frosted ring; the green tick is the smallest confirmation.'
+            ));
+            return card;
+        }
+
+        function accountEffectsTimingCard() {
+            const card = el('div', 'acct-card acct-card-pad acct-effects-card');
+
+            const rangeRow = el('div', 'acct-effects-range-row');
+            rangeRow.appendChild(el('span', 'acct-field-label', 'Visible for'));
+            const input = el('input', 'acct-range');
+            input.id = 'it-effects-duration';
+            input.type = 'range';
+            input.min = '1';
+            input.max = '5';
+            input.step = '0.1';
+            input.value = (fillFeedback.durationMs / 1000).toFixed(1);
+            input.setAttribute('aria-label', 'Visible duration in seconds');
+            const output = el('span', 'acct-range-val', accountEffectsDurationLabel(fillFeedback.durationMs));
+            output.id = 'it-effects-duration-value';
+            input.setAttribute('aria-valuetext', output.textContent);
+            input.addEventListener('input', () => {
+                const seconds = Number(input.value);
+                if (!Number.isFinite(seconds)) return;
+                const durationMs = clampFillFeedbackDuration(Math.round(seconds * 1000));
+                output.textContent = accountEffectsDurationLabel(durationMs);
+                input.setAttribute('aria-valuetext', output.textContent);
+                setFillFeedback({ durationMs });
+                const summary = accountSheetBody
+                    ? accountSheetBody.querySelector('#it-effects-current')
+                    : null;
+                if (summary) summary.textContent = accountEffectsSummaryText();
+            });
+            input.addEventListener('change', () => {
+                accountScheduleEffectsPreview(0);
+            });
+            rangeRow.appendChild(input);
+            rangeRow.appendChild(output);
+            card.appendChild(rangeRow);
+
+            const glass = fillFeedback.style === 'glass';
+            const shineRow = el('div', 'acct-setting-row');
+            const shineLabel = el('div', 'acct-effects-label');
+            shineLabel.appendChild(el('span', 'acct-field-label', 'Add one highlight lap'));
+            shineLabel.appendChild(el('span', 'acct-row-sub', glass
+                ? 'One sweep around the glass border.'
+                : 'Only available with Glass border.'));
+            shineRow.appendChild(shineLabel);
+
+            const toggleGroup = el('div', 'acct-toggle');
+            const stateLabel = el('span', 'acct-toggle-state', glass
+                ? (fillFeedback.shine ? 'On' : 'Off')
+                : 'Glass only');
+            const toggle = el('button', 'acct-switch' + (glass && fillFeedback.shine ? ' on' : ''));
+            toggle.type = 'button';
+            toggle.id = 'it-effects-shine';
+            toggle.setAttribute('role', 'switch');
+            toggle.setAttribute('aria-checked', glass && fillFeedback.shine ? 'true' : 'false');
+            toggle.setAttribute('aria-label', 'Add one highlight lap');
+            toggle.disabled = !glass;
+            toggle.appendChild(el('span', 'acct-switch-knob'));
+            toggle.addEventListener('click', (event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                if (fillFeedback.style !== 'glass') return;
+                accountCancelEffectsPreview();
+                setFillFeedback({ shine: !fillFeedback.shine });
+                accountRenderSheet();
+                accountScheduleEffectsPreview();
+            });
+            toggleGroup.appendChild(stateLabel);
+            toggleGroup.appendChild(toggle);
+            shineRow.appendChild(toggleGroup);
+            card.appendChild(shineRow);
+
+            card.appendChild(el('p', 'acct-hint', 'The duration applies to every style. The highlight lap runs once and never loops.'));
+            return card;
+        }
+
+        function accountEffectsPreviewCard() {
+            const card = el('div', 'acct-card acct-card-pad acct-preview-card');
+
+            const toneRow = el('div', 'acct-setting-row');
+            toneRow.appendChild(el('span', 'acct-field-label', 'Preview background'));
+            const toneSegmented = el('div', 'acct-segmented');
+            [
+                ['dark', 'Dark page'],
+                ['light', 'Light page']
+            ].forEach(([tone, label]) => {
+                const active = accountEffectsPreviewTone === tone;
+                const button = el('button', 'acct-seg-btn' + (active ? ' active' : ''), label);
+                button.type = 'button';
+                button.setAttribute('aria-pressed', active ? 'true' : 'false');
+                button.addEventListener('click', (event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    if (accountEffectsPreviewTone === tone) return;
+                    accountCancelEffectsPreview();
+                    accountEffectsPreviewTone = tone;
+                    accountRenderSheet();
+                    accountScheduleEffectsPreview();
+                });
+                toneSegmented.appendChild(button);
+            });
+            toneRow.appendChild(toneSegmented);
+            card.appendChild(toneRow);
+
+            const stage = el('div', 'acct-preview-stage ' + accountEffectsPreviewTone);
+            stage.setAttribute('data-tone', accountEffectsPreviewTone);
+            const field = el('div', 'acct-preview-field', 'Preview field');
+            field.id = 'it-effects-preview-field';
+            field.setAttribute('role', 'textbox');
+            field.setAttribute('aria-readonly', 'true');
+            field.setAttribute('aria-label', 'Preview field');
+            stage.appendChild(field);
+            card.appendChild(stage);
+            accountEffectsPreviewField = field;
+
+            const actions = el('div', 'acct-effects-actions');
+            const preview = el('button', 'it-primary-btn', 'Preview');
+            preview.type = 'button';
+            preview.id = 'it-effects-preview';
+            preview.addEventListener('click', (event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                accountRevealEffectsPreview();
+                accountScheduleEffectsPreview(40, true);
+            });
+            actions.appendChild(preview);
+            const replay = el('button', 'it-primary-btn it-secondary', 'Replay');
+            replay.type = 'button';
+            replay.id = 'it-effects-replay';
+            replay.addEventListener('click', (event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                accountRevealEffectsPreview();
+                accountScheduleEffectsPreview(40, true);
+            });
+            actions.appendChild(replay);
+            card.appendChild(actions);
+
+            card.appendChild(el('p', 'acct-hint', 'Preview uses the selected style, duration and highlight on the sample field only.'));
+            return card;
+        }
+
+        function accountBuildEffects() {
+            const nodes = [];
+
+            const summary = el('p', 'acct-note', accountEffectsSummaryText());
+            summary.id = 'it-effects-current';
+            nodes.push(summary);
+
+            const feedback = accountSection('Feedback style');
+            feedback.appendChild(accountEffectsStyleCard());
+            nodes.push(feedback);
+
+            const timing = accountSection('Timing');
+            timing.appendChild(accountEffectsTimingCard());
+            nodes.push(timing);
+
+            const preview = accountSection('Preview');
+            preview.appendChild(accountEffectsPreviewCard());
+            nodes.push(preview);
+
+            return nodes;
+        }
+
         function accountBuildSettings() {
             const nodes = [];
 
@@ -6852,6 +7606,18 @@
             const appearance = accountSection('Appearance');
             appearance.appendChild(accountAppearanceCard());
             nodes.push(appearance);
+
+            const feedback = accountSection('Feedback');
+            feedback.appendChild(accountCardRows([
+                accountButtonRow(
+                    'sparkles',
+                    'Animation effects',
+                    'Choose the filled-field feedback, duration and highlight.',
+                    () => accountOpen('effects'),
+                    { chev: true }
+                )
+            ]));
+            nodes.push(feedback);
 
             const security = accountSection('Security');
             security.appendChild(accountAutoLockCard());
@@ -6894,6 +7660,15 @@
 
             const preferences = accountSection('Preferences');
             preferences.appendChild(accountAppearanceCard());
+            preferences.appendChild(accountCardRows([
+                accountButtonRow(
+                    'sparkles',
+                    'Animation effects',
+                    'Choose the filled-field feedback, duration and highlight.',
+                    () => accountOpen('effects'),
+                    { chev: true }
+                )
+            ]));
             preferences.appendChild(accountCardRows(accountFieldsDataRows()));
             nodes.push(preferences);
 
@@ -7244,6 +8019,7 @@
         function accountRenderSheet() {
             if (!accountSheetBody) return;
             const scrollTop = accountSheetBody.scrollTop;
+            if (accountView !== 'effects') accountEffectsPreviewField = null;
 
             accountSheetTitle.textContent = ACCOUNT_VIEW_TITLES[accountView] || 'Account';
             accountBackButton.hidden = accountView === 'home';
@@ -7256,6 +8032,7 @@
             if (accountView === 'home' && accountSignedIn()) nodes.push(...accountBuildHome());
             else if (accountView === 'home') nodes.push(...accountBuildSignedOut());
             else if (accountView === 'settings') nodes.push(...accountBuildSettings());
+            else if (accountView === 'effects') nodes.push(...accountBuildEffects());
             else if (accountView === 'login') nodes.push(...accountBuildLogin());
             else if (accountView === 'referral') nodes.push(...accountBuildReferral());
             else if (accountView === 'plans') nodes.push(...accountBuildPlans());
@@ -7268,7 +8045,13 @@
         }
 
         function accountOpen(view, reason) {
-            accountView = ACCOUNT_VIEWS.indexOf(view) !== -1 ? view : 'home';
+            const previousView = accountView;
+            const nextView = ACCOUNT_VIEWS.indexOf(view) !== -1 ? view : 'home';
+            if (nextView === 'effects' && previousView !== 'effects') {
+                accountEffectsReturnView = previousView === 'settings' ? 'settings' : 'home';
+            }
+            if (previousView === 'effects') accountCancelEffectsPreview();
+            accountView = nextView;
             accountReason = reason == null ? '' : String(reason);
             accountStatusMessage = '';
             accountStatusKind = '';
@@ -7289,7 +8072,9 @@
 
         function accountBack() {
             if (accountBusy) return;
-            accountView = 'home';
+            const backView = accountView === 'effects' ? accountEffectsReturnView : 'home';
+            accountView = ACCOUNT_VIEWS.indexOf(backView) !== -1 ? backView : 'home';
+            if (accountView !== 'effects') accountCancelEffectsPreview();
             accountReason = '';
             accountStatusMessage = '';
             accountStatusKind = '';
@@ -7299,6 +8084,9 @@
 
         function closeAccountSheet(silent) {
             if (!accountSheetOpen) return;
+            if (accountView === 'effects' || accountEffectsPreviewTimer || accountEffectsPreviewField) {
+                accountCancelEffectsPreview();
+            }
             accountSheetOpen = false;
             accountStatusMessage = '';
             accountStatusKind = '';
@@ -7643,7 +8431,8 @@
                         autoLockMinutes,
                         siteApprovalMode,
                         categories,
-                        activeProfileId: activeProfileId || savedActiveProfileId || null
+                        activeProfileId: activeProfileId || savedActiveProfileId || null,
+                        fillFeedback: getFillFeedback()
                     }
                 };
 
@@ -7714,6 +8503,36 @@
                 approvedDropHosts.clear();
                 persistSiteApprovalMode();
                 applied.push('site approvals');
+            }
+
+            const feedback = settings.fillFeedback;
+            if (feedback && typeof feedback === 'object' && !Array.isArray(feedback)) {
+                const next = getFillFeedback();
+                let touched = false;
+
+                if (FILL_FEEDBACK_STYLES.indexOf(feedback.style) !== -1) {
+                    next.style = feedback.style;
+                    touched = true;
+                }
+                if (
+                    feedback.durationMs != null &&
+                    typeof feedback.durationMs !== 'boolean' &&
+                    !(typeof feedback.durationMs === 'string' && feedback.durationMs.trim() === '')
+                ) {
+                    const durationMs = Number(feedback.durationMs);
+                    if (Number.isFinite(durationMs)) {
+                        next.durationMs = clampFillFeedbackDuration(durationMs);
+                        touched = true;
+                    }
+                }
+                if (typeof feedback.shine === 'boolean') {
+                    next.shine = feedback.shine;
+                    touched = true;
+                }
+                if (touched) {
+                    setFillFeedback(next);
+                    applied.push('animation effects');
+                }
             }
 
             return applied;
@@ -8250,7 +9069,8 @@
                     THEME_KEY,
                     AUTO_LOCK_ENABLED_KEY,
                     AUTO_LOCK_MINUTES_KEY,
-                    SITE_APPROVAL_KEY
+                    SITE_APPROVAL_KEY,
+                    FILL_FEEDBACK_KEY
                 ]);
                 savedActiveProfileId = stored[ACTIVE_PROFILE_KEY] || null;
                 if (stored[THEME_KEY]) setThemePreference(stored[THEME_KEY], false);
@@ -8261,8 +9081,17 @@
                         : stored[AUTO_LOCK_MINUTES_KEY]
                 );
                 siteApprovalMode = normalizeSiteApprovalMode(stored[SITE_APPROVAL_KEY]);
+                fillFeedback = normalizeFillFeedback(stored[FILL_FEEDBACK_KEY]);
             } catch (_) {
                 savedActiveProfileId = null;
+            }
+            try {
+                chrome.storage.onChanged.addListener((changes, area) => {
+                    if (area !== 'local' || !changes || !changes[FILL_FEEDBACK_KEY]) return;
+                    fillFeedback = normalizeFillFeedback(changes[FILL_FEEDBACK_KEY].newValue);
+                });
+            } catch (_) {
+                /* ignore */
             }
             syncAutoLockCopy();
             void accountRefreshUsage();

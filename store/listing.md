@@ -53,7 +53,10 @@ FAST TO USE
 • Micro-profile sheet inside the tray: switch, update, delete, export or import profiles without leaving the page
 • Account footer with Sign in or Sign out beside the plan actions
 • Static Pro glow on the account button; Free and guest states have no glow
-• Filled fields confirm with a liquid-glass border instead of a green tick
+• Filled fields confirm with the effect you choose: Green tick, Simple glow (default, 1.3 s) or Glass border
+• Animation effects: 1–5 second duration, one optional highlight lap, Dark/Light preview with Preview and Replay
+• Effects are local and one-shot, removed when they end, and make no API call
+• Reference-exact glass border engine (glassfx.js): static ring with a short fade, no filters and no loop
 • Account > Settings data exports and imports local settings plus encrypted vault fields (master password required)
 • Add several label/value fields in one pass
 • Drag to fill text fields and attach files to upload inputs
@@ -62,7 +65,7 @@ FAST TO USE
 • Frequently used fields rise to the top; organise with categories
 • Multiple profiles (Self, family, clients) from the header profile icon
 • In-tray account sheet: plan and usage, Preferences, Security, Site approvals, referral, Buy Pro, support and About; permanent Sign in/Sign out footer with plan actions
-• Local settings when signed out: appearance, auto-lock, site approvals and settings import/export
+• Local settings when signed out: appearance, animation effects, auto-lock, site approvals and settings import/export
 • Undo the last add, edit or delete
 • Light, dark and automatic themes
 
@@ -126,4 +129,4 @@ contain no personal data.
 
 ## Version
 
-Infotray 2.2.4 — see `extension/manifest.json`.
+Infotray 2.2.5 — see `extension/manifest.json`.
