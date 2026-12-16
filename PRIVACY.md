@@ -1,6 +1,6 @@
 # Infotray — Privacy Policy
 
-Last updated: 16 December 2026 · Applies to Infotray 2.2.7
+Last updated: 17 December 2026 · Applies to Infotray 2.2.8
 
 Infotray is an encrypted identity vault for desktop Chrome and Edge. Vault fields and files stay
 local and encrypted. An optional Google account adds plan, referral, purchase and bug-report
@@ -26,10 +26,13 @@ what those optional actions send, and what never leaves the device.
 - Profiles open in an in-tray sheet above the vault list; profile names and the active profile stay
   inside the extension.
 - A successful fill is confirmed with the local animation effect selected in Account > Animation
-  effects: Green tick, Simple glow or Glass border, visible for 1 to 5 seconds, with an optional
-  single highlight lap for the glass border. The defaults are Simple glow at 1.3 seconds with the
-  highlight off, and the green tick is drawn only when it is selected. The effects are one-shot,
-  are removed when they end, and make no API call.
+  effects: Green tick, Simple glow or Glass border, visible for 1 to 5 seconds. The default is Glass
+  border at 2.4 seconds with one highlight lap, and the green tick is drawn only when it is
+  selected. The effects are one-shot, are removed when they end, and make no API call.
+- Dark-theme vault rows use higher-contrast label, value, tag and action colors. This is
+  presentation only and does not change stored data.
+- An older settings export without fillFeedback imports as the current Glass border default
+  instead of retaining a stale style.
 - Settings can be exported and imported with or without the encrypted vault fields. The export
   includes fields when the vault is unlocked; importing or restoring them requires the master
   password, and the exported fields stay AES-GCM sealed.
@@ -41,11 +44,14 @@ what those optional actions send, and what never leaves the device.
   network. A save based on an older vault version is rejected so newer data is not overwritten.
 - One unlock lasts the configured auto-lock window across new tabs and sites. While that window is
   valid, a new tab opens the same vault and fields without asking for the master password again.
-  Turning auto-lock off keeps the vault unlocked until a manual lock or browser close.
+  Auto-lock is off by default; turning it off keeps the vault unlocked until a manual lock or
+  browser close. The theme defaults to Light.
 - Auto-lock, site approvals, theme and the other preferences are global: a change applies to every
   open tab and to tabs opened later.
-- Auto-lock saves an open field draft into the encrypted vault before clearing the key. Undo
-  snapshots stay in memory for the session and are dropped on lock.
+- Auto-lock saves an open field draft into the encrypted vault before clearing the key. Page-fill
+  undo restores the target field to its pre-drop value; an empty field returns to empty. The
+  background stores only an opaque per-tab fill session id, the owning frame and a timestamp,
+  never the value. Undo snapshots stay in memory for the session and are dropped on lock.
 - A vault save or backup import whose serialized payload exceeds 12 MB is rejected before
   encryption, so oversized data is not written to local storage.
 - The master password is never stored or transmitted.
@@ -125,7 +131,7 @@ in or Sign out in its footer, and the Pro account ring is a static glow with no 
   IndexedDB, so the stored blob or an exported file alone is not enough.
 - While unlocked, the derived key is kept in `chrome.storage.session`, which is memory-only and
   restricted to trusted extension contexts. It is cleared on lock, after the configured auto-lock
-  timeout (10 minutes by default, adjustable from 1 to 120 minutes or off), and when the browser
+  timeout (auto-lock is off by default; adjustable from 1 to 120 minutes), and when the browser
   closes.
 
 ## Permissions
@@ -169,8 +175,8 @@ its own analytics; those tags do not run in the extension.
 - Choose Green tick, Simple glow or Glass border, a 1–5 second duration and an optional single
   highlight lap in Account > Animation effects.
 - Lock the vault at any time; the key is erased from memory immediately.
-- Choose a 1–120 minute auto-lock timeout, or turn auto-lock off, in Account > Security. The header
-  lock icon always locks the vault immediately.
+- Choose a 1–120 minute auto-lock timeout, or keep auto-lock off (the default), in Account >
+  Security. The header lock icon always locks the vault immediately.
 - Choose Ask every time, Auto-trust or Never ask under Account > Site approvals.
 - Export and import local settings (theme, auto-lock, site approvals and categories) and, when the
   vault is unlocked, the encrypted vault fields. The master password is required to include or

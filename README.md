@@ -1,4 +1,4 @@
-# Infotray 2.2.7
+# Infotray 2.2.8
 
 Encrypted identity vault with secure in-page autofill. A floating glass tray that stays out of
 the way until you need it: open it with `Alt + I` (or the toolbar button), then drag a saved field
@@ -6,18 +6,18 @@ straight onto any form input.
 
 ![Infotray](store/screenshot-light-1280x800.png)
 
-Infotray 2.2.7 makes one unlock last the configured auto-lock window across new tabs and sites.
-While that window is valid, a new tab opens the same vault and fields without asking for the
-master password again; auto-lock defaults to 10 minutes, is adjustable from 1 to 120 minutes or
-off, and off keeps the vault unlocked until a manual lock or browser close. Auto-lock, site
-approvals, theme and the other settings stay in sync across open tabs and tabs you open later. The
-versioned vault still rejects stale saves, the header Refresh control reloads the latest fields,
-the ChatGPT master-password focus guard keeps keystrokes in the tray, and auto-lock saves an open
-field draft before locking. Account > Animation effects (Green tick, Simple glow, Glass border,
-1–5 seconds, optional highlight lap, Dark/Light preview) and the `glassfx.js` engine remain from
-2.2.5. The vault, field values and files stay on the device. An optional Google account adds plan,
-referral, purchase and bug-report features; those actions contact the Infotray backend only when
-you start them and never receive vault contents. The website is download-only.
+Infotray 2.2.8 is a polish and page-fill-undo release on the 2.2.7 baseline. Dark-theme vault rows
+now render labels, values, tags and row actions in high-contrast white. New installs default to the
+Light theme, auto-lock off, and Glass border fill feedback at 2.4 seconds with one highlight lap.
+Older settings exports that omit `fillFeedback` import as that Glass default instead of retaining a
+stale style. Undo now also reverses the last page fill: the dropped field returns to the value it
+held before the drop, and an empty field returns to empty. Global unlock and cross-tab field/settings
+sync remain, as do the ChatGPT master-password focus guard, header Refresh, auto-lock draft save and
+site approvals. Account > Animation effects (Green tick, Simple glow, Glass border, 1–5 seconds,
+optional highlight lap, Dark/Light preview) and the `glassfx.js` engine remain. The vault, field
+values and files stay on the device. An optional Google account adds plan, referral, purchase and
+bug-report features; those actions contact the Infotray backend only when you start them and never
+receive vault contents. The website is download-only.
 
 ## Highlights
 
@@ -64,20 +64,24 @@ you start them and never receive vault contents. The website is download-only.
   whole-vault backups can still be imported from the lock screen.
 - **Settings + fields export** — Settings data exports and imports appearance, auto-lock, site
   approvals and categories; unlocking the vault includes the encrypted fields, and the master
-  password is required to import or restore them.
+  password is required to import or restore them. An older export without `fillFeedback` imports
+  as the current Glass border default instead of retaining a stale style.
 - **Optional account** — the account sheet supports Google sign-in, plan and usage display,
   referral codes, the one-time Pro purchase and bug reports. These actions run only when started
   by the user.
 - **Animation effects** — Account > Animation effects chooses the filled-field confirmation:
-  **Green tick**, **Simple glow** (the default, 1.3 seconds) or **Glass border**. Duration runs
-  1–5 seconds, one optional highlight lap applies to the glass border, and the Dark/Light preview
-  has **Preview** and **Replay**. The green tick is drawn only when it is selected. All effects
-  are local and one-shot and are removed when they end; the glass border is a static ring with a
-  short opacity fade, no filters and no loop.
-- **Light / dark / auto** — follows the OS theme unless you pick one; the choice is remembered.
-- **Undo and auto-lock** — undo the last add, edit or delete; the vault locks itself after
-  10 minutes of inactivity by default. Account > Security sets the timeout from 1 to 120 minutes
-  or turns auto-lock off. The header lock icon stays available for an immediate manual lock.
+  **Green tick**, **Simple glow** or **Glass border** (the default, 2.4 seconds, one highlight lap).
+  Duration runs 1–5 seconds, and the Dark/Light preview has **Preview** and **Replay**. The green
+  tick is drawn only when it is selected. All effects are local and one-shot and are removed when
+  they end; the glass border is a static ring with a short opacity fade, no filters and no loop.
+- **Light / dark / auto** — new installs start on Light; choose Dark or Auto and the choice is
+  remembered. Dark vault rows keep labels, values, tags and actions readable.
+- **Undo and auto-lock** — Undo reverses the newest action: a page fill restores the dropped field
+  to its pre-drop value (empty returns to empty), and a vault edit restores the last add, edit,
+  delete, category rename or profile change. Auto-lock is off by default; Account > Security can
+  turn it on and set 1 to 120 minutes. The header lock icon is always available for a manual lock.
+- **Legacy settings import** — an older settings export without `fillFeedback` applies the current
+  Glass border default instead of keeping a stale glow or tick style.
 
 ## Install (unpacked)
 
@@ -86,9 +90,14 @@ you start them and never receive vault contents. The website is download-only.
 3. Choose **Load unpacked** and select the `extension/` folder of this repository.
 4. Pin the Infotray icon, or press `Alt + I` on any normal web page.
 
-The extension has no build step: `extension/` is the shippable folder. Version 2.2.7 pins the
+The extension has no build step: `extension/` is the shippable folder. Version 2.2.8 pins the
 extension ID `plhfdejgildalnehgcmpiaoajooedgpc` with the manifest `key` so the Google OAuth
 redirect URI stays stable across installs.
+
+If the tray does not appear after loading, open the extension's **Details** page in
+`chrome://extensions` or `edge://extensions` and set **Site access** to **On all sites**. On a
+restricted site access setting, Chrome and Edge may not inject the content script that renders the
+tray.
 
 ## Use it
 
@@ -99,7 +108,7 @@ redirect URI stays stable across installs.
 | Add fields | **+ New field** → fill one or more label/value pairs → **Save field** |
 | Fill a form | Drag a row onto a text input, or onto a visible upload control whose hidden/associated file input should receive the attachment |
 | Refresh vault | Header Refresh icon reloads the latest vault after another tab or a background change |
-| Undo | Header Undo restores the last add, edit, delete, category rename or profile change |
+| Undo | Header Undo reverses the newest action: a page fill (pre-drop value) or the last add, edit, delete, category rename or profile change |
 | Copy instead of drag | Focus a row, press `Enter` or `Space`, then paste (`Ctrl/Cmd + V`) |
 | Profiles | Compact profile icon in the header → profiles sheet → switch, update, delete, export or import |
 | Update active profile | Profiles sheet → **Update profile** (or the pencil on any profile row) |
@@ -158,7 +167,7 @@ after the backend verifies the payment. There is no recurring billing.
   exported file cannot be decrypted with the password alone.
 - **Key lifetime:** the derived key is written to `chrome.storage.session` with access limited to
   trusted extension contexts; it is cleared on lock, on manual lock, after the configured
-  auto-lock timeout (10 minutes by default, adjustable from 1 to 120 minutes or off), and when the
+  auto-lock timeout (auto-lock is off by default, adjustable from 1 to 120 minutes), and when the
   browser session ends.
 - **Portable backups:** profile and whole-vault exports contain only the password envelope, so they
   can be restored on another device. They are deliberately not device-bound.
@@ -241,17 +250,17 @@ those actions; it never sends vault contents. The website is download-only.
 | `extension/liquid-glass.js` | Vendored liquid-glass refraction engine |
 | `extension/glassfx.js` | Reference-exact glass-border fill feedback engine |
 | `extension/manifest.json` | MV3 manifest, pinned key, icons, permissions, `Alt+I` command |
-| `dist/` | Upload-ready release ZIPs, including `infotray-2.2.7.zip` |
+| `dist/` | Upload-ready release ZIPs, including `infotray-2.2.8.zip` |
 | `store/` | Listing copy and 1280×800 screenshots |
 
 ## Packaging for the store
 
-The 2.2.7 upload bundle is produced from the `extension/` folder so `manifest.json` is at the ZIP
+The 2.2.8 upload bundle is produced from the `extension/` folder so `manifest.json` is at the ZIP
 root:
 
 ```powershell
 $src = "extension"
-$zip = "dist\infotray-2.2.7.zip"
+$zip = "dist\infotray-2.2.8.zip"
 Add-Type -AssemblyName System.IO.Compression
 $files = @("manifest.json","config.js","background.js","content.js","glassfx.js","liquid-glass.js",
            "icons/icon16.png","icons/icon48.png","icons/icon128.png")
@@ -263,18 +272,18 @@ foreach ($rel in $files) {
   try { $in.CopyTo($out) } finally { $in.Dispose(); $out.Dispose() }
 }
 $za.Dispose(); $fs.Dispose()
-Get-FileHash .\dist\infotray-2.2.7.zip -Algorithm SHA256
+Get-FileHash .\dist\infotray-2.2.8.zip -Algorithm SHA256
 ```
 
 The archive contains `manifest.json` at its root, as both Chrome Web Store and Edge Add-ons expect.
 
-Current 2.2.7 artifact:
+Current 2.2.8 artifact:
 
 | Value | Result |
 |---|---|
-| File | `dist/infotray-2.2.7.zip` |
-| Exact size | 108,435 bytes |
-| SHA-256 | `D6A704F82B40E01F14121278D34D3BE63E2102456DDDD9207C7BDC32D4638BF3` |
+| File | `dist/infotray-2.2.8.zip` |
+| Exact size | 111,728 bytes |
+| SHA-256 | `ECB2CA75691CA16D64FDF9905D1D7551B9737F336CFB98A179BA5AE70D3BA882` |
 | Entries | 9, including `manifest.json`, `config.js`, `background.js`, `content.js`, `glassfx.js`, `liquid-glass.js` and the three icons |
 
 Release values are also recorded in the root release notes and `docs/VERSION-TRACKING.md`.
@@ -285,7 +294,7 @@ Store checklist:
 - [x] No remote code, no `eval`, no inline scripts
 - [x] Pinned extension ID and stable Google OAuth redirect URI
 - [x] Permissions limited to `storage`, `identity` and the Infotray backend host
-- [x] Encrypted storage, memory-only key, idle auto-lock (10 minutes by default; 1–120 or off)
+- [x] Encrypted storage, memory-only key, auto-lock off by default (1–120 minutes when enabled)
 - [x] Device-bound vault key in IndexedDB; portable password-only backups
 - [x] First-credential and file-drop site approval (Ask every time / Auto-trust / Never ask)
 - [x] Same-origin iframe fill only; cross-origin frames are rejected before fill
@@ -297,6 +306,33 @@ Store checklist:
 - [x] Website is download-only
 
 ## Changelog
+
+### Infotray 2.2.8 — 17 December 2026
+
+Polish and page-fill-undo release. The vault format, cryptography, permissions, host permissions,
+network behavior and pinned extension ID are unchanged.
+
+- **Dark vault rows.** Dark-theme labels, values, tags and row actions now use explicit
+  high-contrast white colors instead of inheriting a page color, so rows stay readable on dark
+  sites.
+- **New defaults.** New installs start on the Light theme, with auto-lock off and Glass border fill
+  feedback at 2.4 seconds with one highlight lap. The settings remain editable.
+- **Legacy settings import.** An older settings export that omits `fillFeedback` now applies the
+  current Glass border default to this tab and every open tab instead of retaining a stale glow or
+  tick style.
+- **Page-fill undo.** Undo now also reverses the last dragged fill on the page. The background
+  keeps opaque per-tab fill registrations (20 entries, 10-minute TTL) and routes the undo back to
+  the frame that owns the field; the content script restores the exact pre-drop value, and an
+  empty field returns to empty. Registrations are cleared on lock, tab close and navigation.
+- **Newest action wins.** The header Undo chooses between the page fill and the latest vault edit by
+  timestamp, then falls back to the other stack if the frame or entry is gone.
+- **Preserved from 2.2.7.** Global unlock window, shared activity, cross-tab settings and field
+  sync, background lock expiry, ChatGPT focus guard, header Refresh, auto-lock draft save and site
+  approvals.
+- **Preserved from 2.2.5.** Account > Animation effects and the `glassfx.js` engine, now with the
+  2.4-second Glass border and highlight-lap default.
+- Rebuilt the release package as `infotray-2.2.8.zip` with `manifest.json` at the ZIP root. The
+  archive has 9 entries, including `glassfx.js`.
 
 ### Infotray 2.2.7 — 16 December 2026
 

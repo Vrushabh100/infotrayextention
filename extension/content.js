@@ -48,13 +48,14 @@
     const SITE_APPROVAL_MODES = ['ask', 'auto', 'never'];
     const FILL_FEEDBACK_STYLES = ['glass', 'glow', 'tick'];
     const FILL_FEEDBACK_DEFAULT = {
-        style: 'glow',
-        durationMs: 1300,
-        shine: false
+        style: 'glass',
+        durationMs: 2400,
+        shine: true
     };
     const FILL_FEEDBACK_MIN_MS = 1000;
     const FILL_FEEDBACK_MAX_MS = 5000;
     const DRAG_THRESHOLD = 6;
+    const FILL_UNDO_LIMIT = 20;
     const MAX_FILE_BYTES = 2.5 * 1024 * 1024;
     const VAULT_KEY = 'infotray_vault_enc_v1';
     const LEGACY_KEY = 'infotray_vault';
@@ -62,7 +63,7 @@
     const DOCK_KEY = 'infotray_dock_side';
     const THEME_KEY = 'infotray_theme';
 
-    let autoLockEnabled = true;
+    let autoLockEnabled = false;
     let autoLockMinutes = AUTO_LOCK_DEFAULT_MINUTES;
     let siteApprovalMode = 'ask';
     let fillFeedback = {
@@ -1282,6 +1283,222 @@
         }
     }
 
+    /* ------------------------------------------------------------------ */
+    /* page-fill undo (per frame, never stores vault data)                 */
+    /* ------------------------------------------------------------------ */
+
+    const fillUndoStack = [];
+
+    function captureFieldState(node) {
+        if (!node || node.nodeType !== 1) return null;
+
+        const tag = String(node.tagName || '').toLowerCase();
+
+        if (tag === 'input') {
+            const type = String(node.type || 'text').toLowerCase();
+
+            if (type === 'file') {
+                return { kind: 'file', files: Array.from(node.files || []) };
+            }
+
+            if (type === 'checkbox') {
+                return { kind: 'checkbox', checked: !!node.checked };
+            }
+
+            if (type === 'radio') {
+                const group = [];
+                const root = node.form || node.ownerDocument;
+                let radios = [node];
+
+                if (node.name && root && root.querySelectorAll) {
+                    try {
+                        radios = Array.from(root.querySelectorAll('input[type="radio"]'))
+                            .filter((radio) => radio.name === node.name);
+                    } catch (_) {
+                        radios = [node];
+                    }
+                }
+
+                radios.forEach((radio) => group.push({ node: radio, checked: !!radio.checked }));
+                if (!group.some((entry) => entry.node === node)) {
+                    group.push({ node, checked: !!node.checked });
+                }
+
+                return { kind: 'radio', checked: !!node.checked, group };
+            }
+
+            return { kind: 'input', value: node.value == null ? '' : String(node.value) };
+        }
+
+        if (tag === 'textarea') {
+            return { kind: 'textarea', value: node.value == null ? '' : String(node.value) };
+        }
+
+        if (tag === 'select') {
+            return {
+                kind: 'select',
+                value: node.value == null ? '' : String(node.value),
+                selectedIndex: Number(node.selectedIndex)
+            };
+        }
+
+        if (node.isContentEditable) {
+            return {
+                kind: 'contenteditable',
+                text: node.textContent == null ? '' : String(node.textContent),
+                innerText: typeof node.innerText === 'string' ? node.innerText : ''
+            };
+        }
+
+        return null;
+    }
+
+    function restoreFieldState(node, previous) {
+        if (!node || node.nodeType !== 1 || !node.isConnected || !previous) return false;
+
+        const tag = String(node.tagName || '').toLowerCase();
+
+        try {
+            if (tag === 'input') {
+                const type = String(node.type || 'text').toLowerCase();
+
+                if (type === 'file') {
+                    const files = Array.isArray(previous.files) ? previous.files : [];
+                    try {
+                        const transfer = new DataTransfer();
+                        files.forEach((file) => transfer.items.add(file));
+                        node.files = transfer.files;
+                    } catch (_) {
+                        if (files.length) return false;
+                        try {
+                            node.value = '';
+                        } catch (_) {
+                            return false;
+                        }
+                    }
+                    dispatchInput(node);
+                    return true;
+                }
+
+                if (type === 'checkbox' || type === 'radio') {
+                    const group = type === 'radio' && Array.isArray(previous.group)
+                        ? previous.group
+                        : [{ node, checked: !!previous.checked }];
+
+                    group.forEach((entry) => {
+                        const radio = entry && entry.node;
+                        if (!radio || radio.nodeType !== 1) return;
+                        const checked = !!entry.checked;
+                        if (!!radio.checked === checked) return;
+                        try {
+                            const descriptor = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'checked');
+                            if (descriptor && descriptor.set) descriptor.set.call(radio, checked);
+                            else radio.checked = checked;
+                        } catch (_) {
+                            try {
+                                radio.checked = checked;
+                            } catch (_) {
+                                /* ignore */
+                            }
+                        }
+                        dispatchInput(radio);
+                    });
+
+                    return true;
+                }
+
+                setNativeValue(node, previous.value == null ? '' : previous.value, HTMLInputElement.prototype);
+                dispatchInput(node);
+                return true;
+            }
+
+            if (tag === 'textarea') {
+                setNativeValue(node, previous.value == null ? '' : previous.value, HTMLTextAreaElement.prototype);
+                dispatchInput(node);
+                return true;
+            }
+
+            if (tag === 'select') {
+                const options = Array.from(node.options || []);
+                let index = Number(previous.selectedIndex);
+
+                if (!Number.isInteger(index) || index < 0 || index >= options.length) {
+                    const wanted = previous.value == null ? '' : String(previous.value);
+                    index = options.findIndex((option) => String(option.value) === wanted);
+                }
+
+                if (index >= 0 && index < options.length) {
+                    try {
+                        const descriptor = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'selectedIndex');
+                        if (descriptor && descriptor.set) descriptor.set.call(node, index);
+                        else node.selectedIndex = index;
+                    } catch (_) {
+                        try {
+                            node.selectedIndex = index;
+                        } catch (_) {
+                            return false;
+                        }
+                    }
+                }
+
+                dispatchInput(node);
+                return true;
+            }
+
+            if (node.isContentEditable) {
+                node.textContent = previous.text == null ? '' : previous.text;
+                dispatchInput(node);
+                return true;
+            }
+        } catch (_) {
+            return false;
+        }
+
+        return false;
+    }
+
+    function registerFillUndo(session, at, node, previous) {
+        if (!session || !previous) return;
+
+        const stamp = Number.isFinite(at) && at > 0 ? at : Date.now();
+        const entry = {
+            session: String(session),
+            at: stamp,
+            node,
+            previous,
+            filled: captureFieldState(node)
+        };
+
+        fillUndoStack.push(entry);
+        if (fillUndoStack.length > FILL_UNDO_LIMIT) fillUndoStack.shift();
+
+        send({
+            action: 'fill_undo_register',
+            session: entry.session,
+            at: stamp
+        }).catch(() => {});
+    }
+
+    function performFillUndo(session) {
+        const wanted = typeof session === 'string' ? session : '';
+        if (!wanted) return { ok: false, reason: 'bad-session', session: '' };
+
+        for (let index = fillUndoStack.length - 1; index >= 0; index -= 1) {
+            const entry = fillUndoStack[index];
+            if (!entry || entry.session !== wanted) continue;
+
+            fillUndoStack.splice(index, 1);
+            const restored = restoreFieldState(entry.node, entry.previous);
+            return {
+                ok: restored,
+                reason: restored ? '' : 'restore-failed',
+                session: wanted
+            };
+        }
+
+        return { ok: false, reason: 'not-found', session: wanted };
+    }
+
     function dataUrlToBlob(dataUrl) {
         const comma = dataUrl.indexOf(',');
         if (comma < 0) return null;
@@ -1324,7 +1541,7 @@
         }
     }
 
-    async function fillTarget(node, payload) {
+    async function fillTarget(node, payload, session) {
         if (!isFillable(node)) return { ok: false, reason: 'not-a-field' };
 
         const value = payload && payload.value != null ? String(payload.value) : '';
@@ -1334,42 +1551,49 @@
 
         if (file && !isFileTarget) return { ok: false, reason: 'file-target-required' };
 
+        /* Capture before any mutation so a drop can be reverted exactly. */
+        const previous = captureFieldState(node);
+        const at = Date.now();
+        let result;
+
         if (isFileTarget) {
-            return setFile(node, file);
-        }
-
-        if (tag === 'select') return setSelect(node, value);
-
-        if (tag === 'input') {
+            result = setFile(node, file);
+        } else if (tag === 'select') {
+            result = setSelect(node, value);
+        } else if (tag === 'input') {
             const type = String(node.type || 'text').toLowerCase();
 
-            if (type === 'checkbox') return setCheckbox(node, value);
-            if (type === 'radio') return setRadio(node, value);
-
-            if (type === 'date' || type === 'time' || type === 'datetime-local') {
+            if (type === 'checkbox') {
+                result = setCheckbox(node, value);
+            } else if (type === 'radio') {
+                result = setRadio(node, value);
+            } else if (type === 'date' || type === 'time' || type === 'datetime-local') {
                 const normalized = normalizeDateValue(value, type);
                 if (!normalized) return { ok: false, reason: 'not-matched' };
                 setNativeValue(node, normalized, HTMLInputElement.prototype);
                 dispatchInput(node);
-                return { ok: true };
+                result = { ok: true };
+            } else {
+                setNativeValue(node, value, HTMLInputElement.prototype);
+                dispatchInput(node);
+                result = { ok: true };
             }
-
-            setNativeValue(node, value, HTMLInputElement.prototype);
-            dispatchInput(node);
-            return { ok: true };
-        }
-
-        if (tag === 'textarea') {
+        } else if (tag === 'textarea') {
             setNativeValue(node, value, HTMLTextAreaElement.prototype);
             dispatchInput(node);
-            return { ok: true };
+            result = { ok: true };
+        } else if (node.isContentEditable) {
+            result = setContentEditable(node, value);
+        } else {
+            result = { ok: false, reason: 'not-a-field' };
         }
 
-        if (node.isContentEditable) {
-            return setContentEditable(node, value);
+        if (result && result.ok && session && previous) {
+            registerFillUndo(session, at, node, previous);
+            result = Object.assign({}, result, { at });
         }
 
-        return { ok: false, reason: 'not-a-field' };
+        return result;
     }
 
     function createAgent() {
@@ -1460,7 +1684,8 @@
                 session: payload.session,
                 ok: !!result.ok,
                 reason: result.reason || '',
-                label: label || payload.label || ''
+                label: label || payload.label || '',
+                at: Number(result.at) || 0
             };
 
             if (IS_TOP) {
@@ -1495,7 +1720,7 @@
 
             let result;
             try {
-                result = await fillTarget(target, payload);
+                result = await fillTarget(target, payload, capturedSession);
             } catch (_) {
                 result = { ok: false, reason: 'not-supported' };
             }
@@ -1556,7 +1781,7 @@
                     return Promise.resolve({ handled: true, result: missing });
                 }
 
-                return fillTarget(target, data).then((result) => {
+                return fillTarget(target, data, sessionId).then((result) => {
                     if (result && result.ok) showFillFeedback(target, x, y);
                     if (sessionId) {
                         report(
@@ -1578,16 +1803,27 @@
     /* runtime message routing                                             */
     /* ------------------------------------------------------------------ */
 
-    chrome.runtime.onMessage.addListener((message) => {
+    chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         if (!message || typeof message !== 'object') return;
+
+        if (message.action === 'it_undo_fill') {
+            if (!SAME_ORIGIN_TOP) {
+                if (sendResponse) sendResponse({ ok: false, reason: 'forbidden', session: '' });
+                return;
+            }
+            const result = performFillUndo(message.session);
+            if (sendResponse) sendResponse(result);
+            return;
+        }
 
         if (IS_TOP && message.action === 'it_toggle') {
             if (ui) ui.toggle();
             return;
         }
 
-        if (IS_TOP && message.action === 'it_locked') {
-            if (ui) ui.onLocked();
+        if (message.action === 'it_locked') {
+            fillUndoStack.length = 0;
+            if (IS_TOP && ui) ui.onLocked();
             return;
         }
 
@@ -3072,6 +3308,15 @@
 
         .r-acts button:hover { background: var(--field-hover); color: var(--fg); }
 
+        /* Dark vault rows: keep labels, values, tags and actions readable. */
+        #it-root[data-theme="dark"] .r-label { color: #ffffff; }
+        #it-root[data-theme="dark"] .r-val { color: rgba(255, 255, 255, 0.92); }
+        #it-root[data-theme="dark"] .r-tag { color: rgba(255, 255, 255, 0.72); }
+        #it-root[data-theme="dark"] .r-acts button { color: rgba(255, 255, 255, 0.88); }
+        #it-root[data-theme="dark"] .r-acts button:hover { color: #ffffff; background: rgba(255, 255, 255, 0.18); }
+        #it-root[data-theme="dark"] .r-acts button:active { background: rgba(255, 255, 255, 0.24); }
+        #it-root[data-theme="dark"] .r-acts button:disabled { color: rgba(255, 255, 255, 0.36); background: transparent; cursor: default; }
+
         /* ---------- footer ---------- */
         .it-footer {
             flex: 0 0 auto;
@@ -3651,7 +3896,7 @@
                     <div class="t-actions">
                         <button type="button" class="icon-btn" id="it-theme" title="Toggle light / dark" aria-label="Toggle theme"></button>
                         <button type="button" class="profile-btn" id="it-profile-btn" title="Profiles" aria-label="Profiles" data-ico="profiles"></button>
-                        <button type="button" class="icon-btn" id="it-undo" title="Undo" aria-label="Undo" data-ico="undo" disabled></button>
+                        <button type="button" class="icon-btn" id="it-undo" title="Undo last action" aria-label="Undo last action" data-ico="undo" disabled></button>
                         <button type="button" class="icon-btn refresh-mini" id="it-refresh" title="Refresh vault" aria-label="Refresh vault" data-ico="refresh" disabled></button>
                         <button type="button" class="lock-mini" id="it-lock" title="Lock vault" aria-label="Lock vault" data-ico="lock"></button>
                         <button type="button" class="account-btn" id="it-account-btn" title="Account — Guest" aria-label="Account — Guest" aria-expanded="false" data-plan="guest">
@@ -3676,7 +3921,7 @@
                     <div class="it-auth-error" id="it-auth-error" role="alert"></div>
                     <button type="button" class="it-primary-btn" id="it-auth-submit">Unlock</button>
                     <button type="button" class="it-linkbtn" id="it-auth-import">Import encrypted backup…</button>
-                    <p class="it-auth-note" id="it-auth-note">AES-GCM via WebCrypto. Your master password is never stored. The vault auto-locks after 10 minutes of inactivity.</p>
+                    <p class="it-auth-note" id="it-auth-note">AES-GCM via WebCrypto. Your master password is never stored. The vault stays unlocked until you lock it or close the browser.</p>
                 </div>
 
                 <div id="it-vault-chrome" class="vault-chrome">
@@ -3809,6 +4054,9 @@
     let authMode = 'locked';
     let authBusy = false;
     let fillResultSession = null;
+    let lastFillUndoAt = 0;
+    let lastVaultUndoAt = 0;
+    let fillUndoAvailable = false;
 
     let pendingDrag = null;
     let dragMoveHandler = null;
@@ -4248,9 +4496,8 @@
         /* theme + liquid glass                                           */
         /* -------------------------------------------------------------- */
 
-        let themePref = 'auto';
-        let resolvedTheme = (typeof window.matchMedia === 'function' &&
-            window.matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light';
+        let themePref = 'light';
+        let resolvedTheme = 'light';
         let revealValues = false;
 
         const glassInstances = new Map();
@@ -4381,7 +4628,9 @@
         }
 
         function setThemePreference(pref, persist) {
-            themePref = pref === 'dark' ? 'dark' : (pref === 'light' ? 'light' : 'auto');
+            themePref = pref === 'dark'
+                ? 'dark'
+                : (pref === 'light' ? 'light' : (pref === 'auto' ? 'auto' : 'light'));
             resolvedTheme = themePref === 'auto'
                 ? detectTheme()
                 : themePref;
@@ -4647,7 +4896,7 @@
                         AUTO_LOCK_MINUTES_KEY,
                         GLOBAL_ACTIVITY_KEY
                     ]);
-                    enabled = stored[AUTO_LOCK_ENABLED_KEY] !== false;
+                    enabled = stored[AUTO_LOCK_ENABLED_KEY] === true;
                     if (stored[AUTO_LOCK_MINUTES_KEY] != null) {
                         minutes = clampAutoLockMinutes(stored[AUTO_LOCK_MINUTES_KEY]);
                     }
@@ -4972,6 +5221,14 @@
             }
         }
 
+        function resetUndoState() {
+            undoStack = [];
+            lastFillUndoAt = 0;
+            lastVaultUndoAt = 0;
+            fillUndoAvailable = false;
+            fillUndoStack.length = 0;
+        }
+
         function lockUI(notifyBackground) {
             vault = null;
             vaultUpdatedAt = null;
@@ -4982,7 +5239,7 @@
                 vaultStaleRefreshTimer = null;
             }
             activeProfileId = null;
-            undoStack = [];
+            resetUndoState();
             editingIndex = -1;
             fillResultSession = null;
             if (modalResolver) closeModal(modalMode === 'prompt' ? null : false);
@@ -5007,7 +5264,7 @@
                 vaultStaleRefreshTimer = null;
             }
             activeProfileId = null;
-            undoStack = [];
+            resetUndoState();
             editingIndex = -1;
             if (modalResolver) closeModal(modalMode === 'prompt' ? null : false);
             clearIdle();
@@ -5034,7 +5291,10 @@
                 activeProfileId = vault.profiles[0].id;
             }
 
+            /* A vault refresh invalidates vault snapshots but not a pending
+             * page-field undo; that stays valid until lock or another fill. */
             undoStack = [];
+            lastVaultUndoAt = 0;
             updateUndoButton();
             updateRefreshButton();
             renderProfiles();
@@ -5212,11 +5472,16 @@
             if (!vault) return;
             undoStack.push(JSON.stringify(vault));
             if (undoStack.length > 20) undoStack.shift();
+            lastVaultUndoAt = Date.now();
             updateUndoButton();
         }
 
         function updateUndoButton() {
-            undoButton.disabled = !undoStack.length || !vault;
+            const vaultUndo = !!vault && undoStack.length > 0;
+            const fillUndo = !!vault && fillUndoAvailable && lastFillUndoAt > 0;
+            undoButton.disabled = !vaultUndo && !fillUndo;
+            undoButton.title = 'Undo last action';
+            undoButton.setAttribute('aria-label', 'Undo last action');
         }
 
         function restoreVaultSnapshot(snapshot, preferredProfileId) {
@@ -5273,7 +5538,54 @@
                 }
                 return;
             }
+            if (!undoStack.length) lastVaultUndoAt = 0;
+            updateUndoButton();
             showToast('Last change undone.', 'info');
+        }
+
+        async function undoLastAction() {
+            if (!vault) return;
+
+            const vaultUndo = undoStack.length > 0;
+            const fillUndo = fillUndoAvailable && lastFillUndoAt > 0;
+
+            if (!vaultUndo && !fillUndo) {
+                showToast('Nothing to undo.', 'info');
+                return;
+            }
+
+            /* The newest action wins. A page fill is only preferred when it is
+             * at least as recent as the last vault edit. */
+            if (fillUndo && (!vaultUndo || lastFillUndoAt >= lastVaultUndoAt)) {
+                let response = null;
+                try {
+                    response = await send({ action: 'fill_undo_request' });
+                } catch (_) {
+                    response = null;
+                }
+
+                if (response && response.ok) {
+                    const remaining = Math.max(0, Math.floor(Number(response.remaining) || 0));
+                    lastFillUndoAt = remaining > 0 ? Date.now() : 0;
+                    fillUndoAvailable = remaining > 0;
+                    updateUndoButton();
+                    showToast('Last drop undone.', 'success');
+                    return;
+                }
+
+                /* Stale frame, expired entry or a disconnected field: fall
+                 * back to the vault undo stack instead of blocking Undo. */
+                lastFillUndoAt = 0;
+                fillUndoAvailable = false;
+                updateUndoButton();
+            }
+
+            if (undoStack.length) {
+                await undo();
+                return;
+            }
+
+            showToast('Nothing to undo.', 'info');
         }
 
         /* -------------------------------------------------------------- */
@@ -6883,7 +7195,17 @@
         }
 
         function showFillResult(message) {
-            if (!message || message.session === fillResultSession) return;
+            if (!message) return;
+
+            if (message.ok) {
+                const at = Number(message.at);
+                const stamp = Number.isFinite(at) && at > 0 ? Math.min(at, Date.now()) : Date.now();
+                lastFillUndoAt = Math.max(lastFillUndoAt, stamp);
+                fillUndoAvailable = true;
+                updateUndoButton();
+            }
+
+            if (message.session === fillResultSession) return;
             fillResultSession = message.session;
 
             const dragSession = !!message.session && dragFillSessions.has(message.session);
@@ -7812,7 +8134,7 @@
             card.appendChild(el(
                 'p',
                 'acct-hint',
-                'Simple glow is the default. Glass border draws the frosted ring; the green tick is the smallest confirmation.'
+                'Glass border is the default. It draws the frosted ring; Simple glow is a soft halo and the green tick is the smallest confirmation.'
             ));
             return card;
         }
@@ -8887,34 +9209,13 @@
             }
 
             const feedback = settings.fillFeedback;
-            if (feedback && typeof feedback === 'object' && !Array.isArray(feedback)) {
-                const next = getFillFeedback();
-                let touched = false;
-
-                if (FILL_FEEDBACK_STYLES.indexOf(feedback.style) !== -1) {
-                    next.style = feedback.style;
-                    touched = true;
-                }
-                if (
-                    feedback.durationMs != null &&
-                    typeof feedback.durationMs !== 'boolean' &&
-                    !(typeof feedback.durationMs === 'string' && feedback.durationMs.trim() === '')
-                ) {
-                    const durationMs = Number(feedback.durationMs);
-                    if (Number.isFinite(durationMs)) {
-                        next.durationMs = clampFillFeedbackDuration(durationMs);
-                        touched = true;
-                    }
-                }
-                if (typeof feedback.shine === 'boolean') {
-                    next.shine = feedback.shine;
-                    touched = true;
-                }
-                if (touched) {
-                    setFillFeedback(next);
-                    applied.push('animation effects');
-                }
-            }
+            const importedFeedback = feedback && typeof feedback === 'object' && !Array.isArray(feedback);
+            /* Older exports omit fillFeedback. Persist a concrete value anyway so
+             * this tab and every other open tab use the current default
+             * (Glass border, 2.4 s, one highlight lap) instead of keeping a
+             * stale glow/tick style from before the import. */
+            setFillFeedback(normalizeFillFeedback(importedFeedback ? feedback : FILL_FEEDBACK_DEFAULT));
+            if (importedFeedback) applied.push('animation effects');
 
             return applied;
         }
@@ -9329,7 +9630,7 @@
             showToast('Vault locked.', 'info');
         });
 
-        undoButton.addEventListener('click', () => undo());
+        undoButton.addEventListener('click', () => undoLastAction());
 
         authSubmit.addEventListener('click', submitAuth);
         authPass.addEventListener('keydown', (event) => {
@@ -9591,7 +9892,7 @@
         setView('auth');
         hydrateIcons(shadow);
         accountRender();
-        resolvedTheme = detectTheme();
+        resolvedTheme = themePref === 'auto' ? detectTheme() : themePref;
         applyTheme();
         syncReveal();
         setOpen(false);
@@ -9642,7 +9943,7 @@
                 ]);
                 savedActiveProfileId = stored[ACTIVE_PROFILE_KEY] || null;
                 if (stored[THEME_KEY]) setThemePreference(stored[THEME_KEY], false);
-                autoLockEnabled = stored[AUTO_LOCK_ENABLED_KEY] !== false;
+                autoLockEnabled = stored[AUTO_LOCK_ENABLED_KEY] === true;
                 autoLockMinutes = clampAutoLockMinutes(
                     stored[AUTO_LOCK_MINUTES_KEY] == null
                         ? AUTO_LOCK_DEFAULT_MINUTES
@@ -9675,7 +9976,7 @@
                     }
 
                     if (changes[AUTO_LOCK_ENABLED_KEY]) {
-                        autoLockEnabled = changes[AUTO_LOCK_ENABLED_KEY].newValue !== false;
+                        autoLockEnabled = changes[AUTO_LOCK_ENABLED_KEY].newValue === true;
                         syncAutoLockCopy();
                         if (autoLockEnabled) scheduleIdle();
                         else clearIdle();
@@ -9697,7 +9998,9 @@
 
                     if (changes[THEME_KEY]) {
                         const nextTheme = changes[THEME_KEY].newValue;
-                        const pref = nextTheme === 'dark' || nextTheme === 'light' ? nextTheme : 'auto';
+                        const pref = nextTheme === 'dark' || nextTheme === 'light' || nextTheme === 'auto'
+                            ? nextTheme
+                            : 'light';
                         if (pref !== themePref) {
                             setThemePreference(pref, false);
                             if (accountSheetOpen) accountRenderSheet();

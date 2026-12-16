@@ -41,6 +41,13 @@ const PLAN_REFRESH_TTL_MS = 5 * 60 * 1000;
 /* SECURITY GUARD (L5): reject oversized serialized vault payloads before any
  * encryption or key derivation work. Browser storage quotas still apply. */
 const MAX_VAULT_JSON_BYTES = 12 * 1024 * 1024;
+const FILL_UNDO_TTL_MS = 10 * 60 * 1000;
+const FILL_UNDO_LIMIT = 20;
+
+/* Per-tab page-fill undo registrations. Each item is only an opaque fill
+ * session id, the frame that owns it and a timestamp. No vault data, tokens
+ * or field values are ever stored here. */
+const fillUndoStacks = new Map();
 
 const INFOTRAY_CONFIG = self.INFOTRAY_CONFIG || {};
 const API_BASE = typeof INFOTRAY_CONFIG.API_BASE === 'string'
@@ -268,7 +275,7 @@ function clampAutoLockMinutes(value) {
 }
 
 async function getAutoLockSettings() {
-    let enabled = true;
+    let enabled = false;
     let minutes = AUTO_LOCK_DEFAULT_MINUTES;
 
     try {
@@ -276,7 +283,7 @@ async function getAutoLockSettings() {
             AUTO_LOCK_ENABLED_KEY,
             AUTO_LOCK_MINUTES_KEY
         ]);
-        if (stored && stored[AUTO_LOCK_ENABLED_KEY] === false) enabled = false;
+        if (stored && stored[AUTO_LOCK_ENABLED_KEY] === true) enabled = true;
         if (stored && stored[AUTO_LOCK_MINUTES_KEY] != null) {
             minutes = clampAutoLockMinutes(stored[AUTO_LOCK_MINUTES_KEY]);
         }
@@ -361,6 +368,7 @@ async function getUnlockedKey() {
         );
         if (Date.now() - lastActivity > autoLockMs(settings.minutes)) {
             await clearSessionKey();
+            fillUndoStacks.clear();
             broadcastToAllTabs({ action: 'it_locked' });
             return null;
         }
@@ -522,7 +530,8 @@ const TOP_FRAME_ONLY = new Set([
     'account_payment_status',
     'account_bug_report',
     'usage_get',
-    'usage_increment'
+    'usage_increment',
+    'fill_undo_request'
 ]);
 
 let deviceIdCache = null;
@@ -1065,6 +1074,62 @@ function sendToTopFrame(tabId, message) {
     });
 }
 
+function fillUndoStackFor(tabId) {
+    if (tabId == null) return [];
+    const existing = fillUndoStacks.get(tabId);
+    if (!Array.isArray(existing) || !existing.length) {
+        fillUndoStacks.delete(tabId);
+        return [];
+    }
+
+    const now = Date.now();
+    const fresh = existing.filter((entry) => (
+        entry &&
+        typeof entry.session === 'string' &&
+        Number.isFinite(Number(entry.at)) &&
+        now - Number(entry.at) <= FILL_UNDO_TTL_MS
+    ));
+    while (fresh.length > FILL_UNDO_LIMIT) fresh.shift();
+
+    if (fresh.length) fillUndoStacks.set(tabId, fresh);
+    else fillUndoStacks.delete(tabId);
+    return fresh;
+}
+
+function sendUndoFillToFrame(tabId, frameId, session) {
+    return new Promise((resolve) => {
+        let settled = false;
+        const finish = (value) => {
+            if (settled) return;
+            settled = true;
+            resolve(value);
+        };
+        const timer = setTimeout(() => finish({ ok: false, reason: 'timeout' }), 3000);
+
+        try {
+            chrome.tabs.sendMessage(
+                tabId,
+                { action: 'it_undo_fill', session },
+                { frameId: Number.isInteger(frameId) ? frameId : 0 },
+                (response) => {
+                    clearTimeout(timer);
+                    const error = chrome.runtime.lastError;
+                    if (error) {
+                        finish({ ok: false, reason: 'stale-frame' });
+                        return;
+                    }
+                    finish(response && typeof response === 'object'
+                        ? response
+                        : { ok: false, reason: 'no-response' });
+                }
+            );
+        } catch (_) {
+            clearTimeout(timer);
+            finish({ ok: false, reason: 'send-failed' });
+        }
+    });
+}
+
 async function handleMessage(request, sender) {
     if (!request || typeof request !== 'object') return { error: 'BAD_REQUEST' };
 
@@ -1276,6 +1341,7 @@ async function handleMessage(request, sender) {
 
         case 'vault_lock': {
             await clearSessionKey();
+            fillUndoStacks.clear();
             broadcastToAllTabs({ action: 'it_locked' });
             return { ok: true };
         }
@@ -1584,6 +1650,55 @@ async function handleMessage(request, sender) {
             return incrementUsage(request.counter);
         }
 
+        case 'fill_undo_register': {
+            const tabId = senderTabId(sender);
+            if (tabId == null) return { ok: false };
+
+            const session = typeof request.session === 'string'
+                ? request.session.trim().slice(0, 128)
+                : '';
+            if (!session) return { ok: false };
+
+            const rawAt = Number(request.at);
+            const at = Number.isFinite(rawAt) && rawAt > 0
+                ? Math.min(rawAt, Date.now() + 1000)
+                : Date.now();
+            const frameId = Number.isInteger(sender.frameId) ? sender.frameId : 0;
+
+            const stack = fillUndoStackFor(tabId);
+            stack.push({ session, frameId, at });
+            while (stack.length > FILL_UNDO_LIMIT) stack.shift();
+            fillUndoStacks.set(tabId, stack);
+            return { ok: true };
+        }
+
+        case 'fill_undo_request': {
+            const tabId = senderTabId(sender);
+            if (tabId == null) return { ok: false, remaining: 0 };
+
+            for (;;) {
+                const stack = fillUndoStackFor(tabId);
+                if (!stack.length) break;
+
+                const entry = stack.pop();
+                fillUndoStacks.set(tabId, stack);
+
+                const result = await sendUndoFillToFrame(tabId, entry.frameId, entry.session);
+                if (result && result.ok) {
+                    return {
+                        ok: true,
+                        frameId: entry.frameId,
+                        remaining: fillUndoStackFor(tabId).length
+                    };
+                }
+                /* The frame navigated away or its local entry is gone: try
+                 * the next registration instead of leaving Undo stuck. */
+            }
+
+            fillUndoStacks.delete(tabId);
+            return { ok: false, remaining: 0 };
+        }
+
         case 'it_relay': {
             const tabId = sender && sender.tab && sender.tab.id;
             if (tabId == null || !request.payload) return { ok: false };
@@ -1648,4 +1763,16 @@ chrome.commands.onCommand.addListener((command) => {
             sendToTopFrame(tab.id, { action: 'it_toggle' });
         }
     });
+});
+
+/* Page-fill undo entries never outlive their tab or document. */
+chrome.tabs.onRemoved.addListener((tabId) => {
+    fillUndoStacks.delete(tabId);
+});
+
+chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
+    if (!changeInfo) return;
+    if (changeInfo.status === 'loading' || typeof changeInfo.url === 'string') {
+        fillUndoStacks.delete(tabId);
+    }
 });

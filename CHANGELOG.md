@@ -2,6 +2,31 @@
 
 All notable changes to Infotray. The extension version is the manifest version.
 
+## Infotray 2.2.8 — 17 December 2026
+
+Polish and page-fill-undo release. The vault format, cryptography, permissions, host permissions,
+network behavior and pinned extension ID are unchanged.
+
+- Dark-theme vault rows now force readable white labels plus high-contrast values, tags and row
+  actions instead of inheriting page colors.
+- New installs default to the Light theme, auto-lock off, and Glass border fill feedback at
+  2400 ms with the highlight lap on.
+- Older settings exports that omit `fillFeedback` now apply the current Glass border default to
+  the current tab and every open tab instead of keeping a stale glow or tick style.
+- Undo now reverses page fills as well as vault edits. The content script captures the target
+  field before mutation and restores the exact pre-drop value; an empty field returns to empty.
+  The background stores opaque per-tab registrations (20 entries, 10-minute TTL), routes the undo
+  back to the owning frame, and clears them on lock, tab close and navigation.
+- The header Undo picks the newest action by timestamp and falls back to the other stack if the
+  frame or entry is gone.
+- Preserved from 2.2.7: global unlock window, shared activity, cross-tab settings and field sync,
+  background lock expiry, ChatGPT focus guard, header Refresh, auto-lock draft save and site
+  approvals.
+- Preserved from 2.2.5: Account > Animation effects and the `glassfx.js` engine, now defaulting to
+  the 2.4-second Glass border with one highlight lap.
+- Rebuilt the release package as `infotray-2.2.8.zip` with `manifest.json` at the ZIP root. The
+  archive has 9 entries, including `glassfx.js`.
+
 ## Infotray 2.2.7 — 16 December 2026
 
 Global unlock and settings-sync release. The vault format, cryptography, permissions, host

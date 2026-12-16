@@ -31,10 +31,12 @@ BUILT FOR PRIVACY
 • A non-extractable, device-bound key wraps the stored vault
 • Master password is never stored and never leaves the device
 • Encryption key lives in memory only and is cleared on lock
-• Auto-locks after 10 minutes by default; set 1–120 minutes or off in Account > Security
+• Auto-lock is off by default; turn it on and set 1–120 minutes in Account > Security
 • One unlock lasts the configured auto-lock window across new tabs and sites; new tabs load the same vault and fields
 • Auto-lock, site approvals and theme sync to every open tab and to tabs opened later
 • Auto-lock off stays unlocked until a manual lock or browser close
+• New installs default to the Light theme; Dark and Auto remain available
+• Dark-theme vault rows keep labels, values, tags and actions readable
 • The vault and fill engine make no network requests
 • Drag-to-fill runs in the top frame and same-origin iframes only
 • Site approvals: Ask every time (default), Auto-trust, or Never ask
@@ -60,8 +62,9 @@ FAST TO USE
 • Micro-profile sheet inside the tray: switch, update, delete, export or import profiles without leaving the page
 • Account footer with Sign in or Sign out beside the plan actions
 • Static Pro glow on the account button; Free and guest states have no glow
-• Filled fields confirm with the effect you choose: Green tick, Simple glow (default, 1.3 s) or Glass border
-• Animation effects: 1–5 second duration, one optional highlight lap, Dark/Light preview with Preview and Replay
+• Filled fields confirm with the effect you choose: Green tick, Simple glow or Glass border (default, 2.4 s, one highlight lap)
+• Animation effects: 1–5 second duration, optional highlight lap, Dark/Light preview with Preview and Replay
+• Older settings exports without fillFeedback import as the Glass border default instead of a stale style
 • Effects are local and one-shot, removed when they end, and make no API call
 • Reference-exact glass border engine (glassfx.js): static ring with a short fade, no filters and no loop
 • Account > Settings data exports and imports local settings plus encrypted vault fields (master password required)
@@ -73,9 +76,10 @@ FAST TO USE
 • Multiple profiles (Self, family, clients) from the header profile icon
 • In-tray account sheet: plan and usage, Preferences, Security, Site approvals, referral, Buy Pro, support and About; permanent Sign in/Sign out footer with plan actions
 • Local settings when signed out: appearance, animation effects, auto-lock, site approvals and settings import/export
-• Undo the last add, edit, delete, category rename or profile change
+• Undo the newest action: a page fill restores the dropped field to its pre-drop value (empty stays empty), or undo the last add, edit, delete, category rename or profile change
 • Field edits and the active profile persist across tabs and unlocks
-• Light, dark and automatic themes
+• Light, dark and automatic themes; Light is the default
+• If the tray does not appear, set the extension's Site access to On all sites
 
 BACKUP AND MOVE
 Export any profile as a password-protected encrypted backup from its menu row, then import it into a
@@ -137,4 +141,4 @@ contain no personal data.
 
 ## Version
 
-Infotray 2.2.7 — see `extension/manifest.json`.
+Infotray 2.2.8 — see `extension/manifest.json`.
