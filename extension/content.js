@@ -57,6 +57,7 @@
     const DRAG_THRESHOLD = 6;
     const FILL_UNDO_LIMIT = 20;
     const MAX_FILE_BYTES = 2.5 * 1024 * 1024;
+    const MAX_VAULT_JSON_BYTES = 40 * 1024 * 1024;
     const VAULT_KEY = 'infotray_vault_enc_v1';
     const LEGACY_KEY = 'infotray_vault';
     const ACTIVE_PROFILE_KEY = 'infotray_active_profile';
@@ -166,6 +167,15 @@
                 reject(error);
             }
         });
+    }
+
+    function serializedJsonByteSize(value) {
+        try {
+            const json = typeof value === 'string' ? value : JSON.stringify(value);
+            return typeof json === 'string' ? new TextEncoder().encode(json).length : Infinity;
+        } catch (_) {
+            return Infinity;
+        }
     }
 
     function el(tag, className, text) {
@@ -4080,6 +4090,67 @@
         const mounted = mountUI();
         const shadow = mounted.shadow;
 
+        /* Some SPAs (TikTok and other hydration-driven pages) replace the
+         * document's DOM shortly after document_idle, which detaches the fixed
+         * host. Reappend the same host so its closed shadow root, listeners and
+         * tray state survive. The observer is throttled so reappend mutations
+         * cannot loop, and the 1.5s fallback covers a replaced documentElement.
+         * Closing the tray only toggles classes and never removes the host, so
+         * this guard does not fight an intentional close. */
+        let hostReattachTimer = null;
+        let hostReattachAt = 0;
+        let hostObserver = null;
+        let hostObserverRoot = null;
+        const HOST_REATTACH_DELAY_MS = 500;
+
+        function watchHostRoot() {
+            const root = document.documentElement;
+            if (!root) return;
+            if (!hostObserver) {
+                hostObserver = new MutationObserver(() => {
+                    if (!mounted.host.isConnected) queueHostReattach();
+                });
+            }
+            if (root === hostObserverRoot) return;
+            hostObserverRoot = root;
+            try {
+                hostObserver.disconnect();
+                hostObserver.observe(root, { childList: true, subtree: true });
+            } catch (_) {
+                hostObserverRoot = null;
+            }
+        }
+
+        function reattachHost() {
+            const host = mounted.host;
+            if (!host || host.isConnected) {
+                watchHostRoot();
+                return;
+            }
+            const root = document.documentElement;
+            if (!root) return;
+            const now = Date.now();
+            if (now - hostReattachAt < HOST_REATTACH_DELAY_MS) return;
+            hostReattachAt = now;
+            try {
+                root.appendChild(host);
+                watchHostRoot();
+            } catch (_) {
+                /* ignore */
+            }
+        }
+
+        function queueHostReattach() {
+            if (hostReattachTimer) return;
+            hostReattachTimer = setTimeout(() => {
+                hostReattachTimer = null;
+                reattachHost();
+            }, HOST_REATTACH_DELAY_MS);
+        }
+
+        watchHostRoot();
+        setInterval(reattachHost, 1500);
+
         const byId = (id) => shadow.getElementById(id);
 
         const root = byId('it-root');
@@ -5312,7 +5383,18 @@
         async function persistVault() {
             if (!vault) return false;
 
-            const snapshot = JSON.parse(JSON.stringify(vault));
+            let snapshot;
+            try {
+                const serialized = JSON.stringify(vault);
+                if (serializedJsonByteSize(serialized) > MAX_VAULT_JSON_BYTES) {
+                    showToast('This vault is too large to save (40 MB limit).', 'error');
+                    return false;
+                }
+                snapshot = JSON.parse(serialized);
+            } catch (_) {
+                showToast('Could not save the vault.', 'error');
+                return false;
+            }
             vaultSaveInFlight += 1;
 
             try {
@@ -5342,7 +5424,7 @@
                     return false;
                 }
                 if (response && response.error === 'VAULT_TOO_LARGE') {
-                    showToast('This vault is too large to save (12 MB limit).', 'error');
+                    showToast('This vault is too large to save (40 MB limit).', 'error');
                     return false;
                 }
                 showToast('Could not save the vault.', 'error');
@@ -7319,7 +7401,7 @@
                     } else if (response && response.error === 'BAD_BACKUP') {
                         showToast('That backup file is not valid.', 'error');
                     } else if (response && response.error === 'VAULT_TOO_LARGE') {
-                        showToast('That backup is too large to import (12 MB limit).', 'error');
+                        showToast('That backup is too large to import (40 MB limit).', 'error');
                     } else {
                         showToast('Could not import the backup.', 'error');
                     }
@@ -9307,7 +9389,7 @@
                             } else if (code === 'BAD_BACKUP') {
                                 showToast('The encrypted fields backup is not valid. Nothing was changed.', 'error');
                             } else if (code === 'VAULT_TOO_LARGE') {
-                                showToast('That fields backup is too large to import (12 MB limit). Nothing was changed.', 'error');
+                                showToast('That fields backup is too large to import (40 MB limit). Nothing was changed.', 'error');
                             } else {
                                 showToast('Could not import the fields backup. Nothing was changed.', 'error');
                             }

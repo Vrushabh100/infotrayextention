@@ -47,14 +47,15 @@ BUILT FOR PRIVACY
 • Header Refresh reloads the latest vault on demand
 • Auto-lock saves an open field draft before locking
 • Plan status refreshes at most once every five minutes and falls back to the cached plan
-• Vault saves and backup imports over 12 MB are rejected before encryption
+• The tray survives TikTok and other SPAs that replace the page DOM, without losing state
+• The manifest uses unlimitedStorage; vault saves and backup imports over 40 MB are still rejected before encryption
 • Account actions run only when you start them
 • No analytics or telemetry in the extension; no remote code
 
 ACCOUNT AND PLANS
 • Optional Google sign-in from the extension account sheet
 • Free: 2 profiles, 10 saved fields (2 while signed out), 50 drag-to-fill drops, no file uploads
-• Pro: one-time ₹499 lifetime purchase with unlimited profiles, fields and drags, plus file uploads up to 2.5 MB each
+• Pro: one-time ₹499 lifetime purchase with unlimited profiles, fields and drags, plus up to 10 file uploads of 2.5 MB each
 • Plan refresh, referral validate/redeem, Pro checkout and payment status, and bug reports send account, plan, referral, payment and bug-report metadata only
 
 FAST TO USE
@@ -104,6 +105,9 @@ English
 - `storage` — Stores the encrypted vault, preferences and the encrypted account session. Vault
   contents are not transmitted. The device-bound wrapping key lives in the extension's IndexedDB
   and requires no additional permission.
+- `unlimitedStorage` — Removes the default `chrome.storage.local` quota so the encrypted vault and
+  attachments are not cut off by the browser's small default allocation. Saves and imports are still
+  bounded at 40 MB serialized before encryption.
 - `identity` — Enables optional Google sign-in through `chrome.identity.launchWebAuthFlow` with
   PKCE.
 - Host permission `https://infotrayserver-1.onrender.com/*` — Allows the account, plan, referral,
@@ -141,4 +145,4 @@ contain no personal data.
 
 ## Version
 
-Infotray 2.2.8 — see `extension/manifest.json`.
+Infotray 2.2.9 — see `extension/manifest.json`.

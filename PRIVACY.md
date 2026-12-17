@@ -1,6 +1,6 @@
 # Infotray — Privacy Policy
 
-Last updated: 17 December 2026 · Applies to Infotray 2.2.8
+Last updated: 17 December 2026 · Applies to Infotray 2.2.9
 
 Infotray is an encrypted identity vault for desktop Chrome and Edge. Vault fields and files stay
 local and encrypted. An optional Google account adds plan, referral, purchase and bug-report
@@ -42,6 +42,9 @@ what those optional actions send, and what never leaves the device.
   focus handling only: no keystrokes are logged, stored beyond the field or transmitted.
 - Open tabs share vault changes through extension storage and runtime messages only, never the
   network. A save based on an older vault version is rejected so newer data is not overwritten.
+- On TikTok and other hydration-driven pages that replace the document DOM, the tray host is
+  reattached to the new root. This is local DOM handling only; it does not read page content or send
+  anything to the page or the network.
 - One unlock lasts the configured auto-lock window across new tabs and sites. While that window is
   valid, a new tab opens the same vault and fields without asking for the master password again.
   Auto-lock is off by default; turning it off keeps the vault unlocked until a manual lock or
@@ -52,8 +55,10 @@ what those optional actions send, and what never leaves the device.
   undo restores the target field to its pre-drop value; an empty field returns to empty. The
   background stores only an opaque per-tab fill session id, the owning frame and a timestamp,
   never the value. Undo snapshots stay in memory for the session and are dropped on lock.
-- A vault save or backup import whose serialized payload exceeds 12 MB is rejected before
-  encryption, so oversized data is not written to local storage.
+- The manifest declares `unlimitedStorage` so the default browser storage quota does not limit the
+  vault. A vault save or backup import whose serialized payload exceeds 40 MB is still rejected
+  before encryption, so oversized data is not written to local storage. Pro file uploads are limited
+  to 10 attachments of 2.5 MB each.
 - The master password is never stored or transmitted.
 - The vault is encrypted with AES-GCM 256 and only decrypted in memory while unlocked.
 - The website at `https://infotray.aiplex.app` is download-only: it has no account, sign-in,

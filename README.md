@@ -1,4 +1,4 @@
-# Infotray 2.2.8
+# Infotray 2.2.9
 
 Encrypted identity vault with secure in-page autofill. A floating glass tray that stays out of
 the way until you need it: open it with `Alt + I` (or the toolbar button), then drag a saved field
@@ -6,24 +6,31 @@ straight onto any form input.
 
 ![Infotray](store/screenshot-light-1280x800.png)
 
-Infotray 2.2.8 is a polish and page-fill-undo release on the 2.2.7 baseline. Dark-theme vault rows
-now render labels, values, tags and row actions in high-contrast white. New installs default to the
-Light theme, auto-lock off, and Glass border fill feedback at 2.4 seconds with one highlight lap.
-Older settings exports that omit `fillFeedback` import as that Glass default instead of retaining a
-stale style. Undo now also reverses the last page fill: the dropped field returns to the value it
-held before the drop, and an empty field returns to empty. Global unlock and cross-tab field/settings
-sync remain, as do the ChatGPT master-password focus guard, header Refresh, auto-lock draft save and
-site approvals. Account > Animation effects (Green tick, Simple glow, Glass border, 1–5 seconds,
-optional highlight lap, Dark/Light preview) and the `glassfx.js` engine remain. The vault, field
-values and files stay on the device. An optional Google account adds plan, referral, purchase and
-bug-report features; those actions contact the Infotray backend only when you start them and never
-receive vault contents. The website is download-only.
+Infotray 2.2.9 is a host-reattachment and storage-headroom release on the 2.2.8 baseline. On
+TikTok and other hydration-driven SPAs that replace the document DOM after injection, the tray host
+is reattached to the new root without rebuilding the closed shadow root, so the tray and its state
+survive. The manifest now declares `unlimitedStorage` and the serialized vault cap rises from
+12 MB to 40 MB in both the content script and background worker, while Pro file uploads stay at
+up to 10 attachments of 2.5 MB each. The 2.2.8 dark-row contrast, Light/auto-lock-off/
+Glass defaults, legacy settings-import fallback and page-fill undo are retained, along with global
+unlock, cross-tab field/settings sync, the ChatGPT master-password focus guard, header Refresh,
+auto-lock draft save and site approvals. Account > Animation effects (Green tick, Simple glow,
+Glass border, 1â€“5 seconds, optional highlight lap, Dark/Light preview) and the `glassfx.js` engine
+remain. The vault, field values and files stay on the device. An optional Google account adds plan,
+referral, purchase and bug-report features; those actions contact the Infotray backend only when you
+start them and never receive vault contents. The website is download-only.
 
 ## Highlights
 
 - **Liquid-glass tray** — floating, full-height glass panel built with a real `feDisplacementMap`
   refraction engine (vendored `liquid-glass.js`), not flat CSS blur. The optional fill border uses
   the reference-exact `glassfx.js` engine.
+- **SPA host reattachment** — on TikTok and other hydration-driven pages that replace the document
+  DOM after injection, the tray host is reattached to the new root while its closed shadow root and
+  state stay intact; a throttled observer and a 1.5-second fallback cover a replaced document root.
+- **40 MB vault headroom** — the manifest declares `unlimitedStorage`; vault saves and backup
+  imports are bounded at 40 MB serialized before encryption, and Pro file uploads remain capped at
+  10 attachments of 2.5 MB each.
 - **Encrypted at rest** — vault is sealed with AES-GCM 256; the key comes from PBKDF2-SHA256
   (600,000 iterations for new vaults) and lives only in `chrome.storage.session` (memory only).
 - **Device-bound keys** — a second, non-extractable AES key in IndexedDB wraps the vault. Copying
@@ -90,7 +97,7 @@ receive vault contents. The website is download-only.
 3. Choose **Load unpacked** and select the `extension/` folder of this repository.
 4. Pin the Infotray icon, or press `Alt + I` on any normal web page.
 
-The extension has no build step: `extension/` is the shippable folder. Version 2.2.8 pins the
+The extension has no build step: `extension/` is the shippable folder. Version 2.2.9 pins the
 extension ID `plhfdejgildalnehgcmpiaoajooedgpc` with the manifest `key` so the Google OAuth
 redirect URI stays stable across installs.
 
@@ -226,10 +233,11 @@ The Google Cloud OAuth client must list the redirect URI above and match the bac
 
 - A vault lives in `chrome.storage.local` under `infotray_vault_enc_v1`, sealed by a device key that
   lives in the extension's IndexedDB.
-- File uploads are Pro-only and each attachment is capped at 2.5 MB; large files are rejected with a
-  toast.
-- A vault save or backup import whose serialized payload exceeds 12 MB is rejected with a clear
-  error before encryption; the browser's storage quota still applies.
+- File uploads are Pro-only: up to 10 attachments, each capped at 2.5 MB (10 × 2.5 MB); larger files
+  are rejected with a toast.
+- The manifest declares `unlimitedStorage`, so the default `chrome.storage.local` quota no longer
+  applies. A vault save or backup import whose serialized payload exceeds 40 MB is still rejected
+  with a clear error before encryption to keep payload processing bounded.
 - Exports are password-only envelopes, so a backup is useless without the master password and can be
   restored on another device.
 
@@ -250,17 +258,17 @@ those actions; it never sends vault contents. The website is download-only.
 | `extension/liquid-glass.js` | Vendored liquid-glass refraction engine |
 | `extension/glassfx.js` | Reference-exact glass-border fill feedback engine |
 | `extension/manifest.json` | MV3 manifest, pinned key, icons, permissions, `Alt+I` command |
-| `dist/` | Upload-ready release ZIPs, including `infotray-2.2.8.zip` |
+| `dist/` | Upload-ready release ZIPs, including `infotray-2.2.9.zip` |
 | `store/` | Listing copy and 1280×800 screenshots |
 
 ## Packaging for the store
 
-The 2.2.8 upload bundle is produced from the `extension/` folder so `manifest.json` is at the ZIP
+The 2.2.9 upload bundle is produced from the `extension/` folder so `manifest.json` is at the ZIP
 root:
 
 ```powershell
 $src = "extension"
-$zip = "dist\infotray-2.2.8.zip"
+$zip = "dist\infotray-2.2.9.zip"
 Add-Type -AssemblyName System.IO.Compression
 $files = @("manifest.json","config.js","background.js","content.js","glassfx.js","liquid-glass.js",
            "icons/icon16.png","icons/icon48.png","icons/icon128.png")
@@ -272,18 +280,18 @@ foreach ($rel in $files) {
   try { $in.CopyTo($out) } finally { $in.Dispose(); $out.Dispose() }
 }
 $za.Dispose(); $fs.Dispose()
-Get-FileHash .\dist\infotray-2.2.8.zip -Algorithm SHA256
+Get-FileHash .\dist\infotray-2.2.9.zip -Algorithm SHA256
 ```
 
 The archive contains `manifest.json` at its root, as both Chrome Web Store and Edge Add-ons expect.
 
-Current 2.2.8 artifact:
+Current 2.2.9 artifact:
 
 | Value | Result |
 |---|---|
-| File | `dist/infotray-2.2.8.zip` |
-| Exact size | 111,728 bytes |
-| SHA-256 | `ECB2CA75691CA16D64FDF9905D1D7551B9737F336CFB98A179BA5AE70D3BA882` |
+| File | `dist/infotray-2.2.9.zip` |
+| Exact size | 112,524 bytes |
+| SHA-256 | `BD97393A13AAC410E97A99A09D9A58833036E6DED8BF3320BF07D3AD3439878F` |
 | Entries | 9, including `manifest.json`, `config.js`, `background.js`, `content.js`, `glassfx.js`, `liquid-glass.js` and the three icons |
 
 Release values are also recorded in the root release notes and `docs/VERSION-TRACKING.md`.
@@ -293,7 +301,7 @@ Store checklist:
 - [x] MV3 manifest, `name`, `description`, `version` and 16/48/128 px icons
 - [x] No remote code, no `eval`, no inline scripts
 - [x] Pinned extension ID and stable Google OAuth redirect URI
-- [x] Permissions limited to `storage`, `identity` and the Infotray backend host
+- [x] Permissions limited to `storage`, `identity`, `unlimitedStorage` and the Infotray backend host
 - [x] Encrypted storage, memory-only key, auto-lock off by default (1–120 minutes when enabled)
 - [x] Device-bound vault key in IndexedDB; portable password-only backups
 - [x] First-credential and file-drop site approval (Ask every time / Auto-trust / Never ask)
@@ -301,11 +309,37 @@ Store checklist:
 - [x] Hidden/associated file inputs resolve for drag-drop; empty-MIME files accepted
 - [x] Vault read/write/export/import actions are top-frame only
 - [x] Five-minute plan refresh TTL with cached-plan fallback
-- [x] 12 MB serialized vault cap enforced before encryption
+- [x] 40 MB serialized vault cap enforced before encryption, with `unlimitedStorage` quota headroom
 - [x] Account, plan, referral, purchase and bug-report actions are explicit and send no vault data
 - [x] Website is download-only
 
 ## Changelog
+
+### Infotray 2.2.9 — 17 December 2026
+
+Host-reattachment and storage-headroom release. The vault format, cryptography, host permissions,
+pinned extension ID and network behavior are unchanged; `unlimitedStorage` is added to the manifest
+permissions.
+
+- **TikTok and SPA host reattachment.** When a hydration-driven page replaces the document DOM after
+  `document_idle`, the content script reattaches the existing tray host to `document.documentElement`
+  instead of rebuilding it. The closed shadow root, listeners, tray position and state survive. A
+  throttled `MutationObserver` handles repeated replacements, a 500 ms guard prevents reattach loops,
+  and a 1.5-second fallback covers a replaced document root. Closing the tray only toggles classes,
+  so the guard never fights an intentional close.
+- **40 MB vault cap.** The serialized vault limit rises from 12 MB to 40 MB in both the content
+  script's pre-save check and the background's `vault_save`/`vault_import` guard, with matching
+  40 MB error toasts.
+- **`unlimitedStorage` permission.** The default `chrome.storage.local` quota no longer limits the
+  vault; the 40 MB processing bound still applies.
+- **10 × 2.5 MB uploads.** Pro keeps up to 10 attachments with a 2.5 MB per-file cap.
+- **Retained from 2.2.8.** Dark-theme row contrast, Light/auto-lock-off/Glass defaults, legacy
+  settings-import fallback and page-fill undo.
+- **Retained from 2.2.7 and earlier.** Global unlock window, cross-tab settings and fields, ChatGPT
+  focus guard, header Refresh, auto-lock draft save, site approvals, Animation effects and the
+  `glassfx.js` engine. If the tray does not appear, set Site access to **On all sites**.
+- Rebuilt the release package as `infotray-2.2.9.zip` with `manifest.json` at the ZIP root. The
+  archive has 9 entries, including `glassfx.js`.
 
 ### Infotray 2.2.8 — 17 December 2026
 
@@ -576,7 +610,8 @@ COPYING THIS EXTENSION'S FUNCTIONALITIES, CODE, DESIGN, AND IDEA ARE STRICTLY RE
   permissive when selected; Never ask blocks sensitive and file drops on unapproved sites.
 - Drag-to-fill intentionally supports text and file inputs only. It runs in the top frame and
   same-origin iframes; cross-origin iframe forms must be opened directly.
-- A vault save or backup import over 12 MB serialized is rejected, even if the browser has room.
+- A vault save or backup import over 40 MB serialized is rejected, even though `unlimitedStorage`
+  removes the default browser quota.
 - An account is optional for the local vault, but plan, referral, purchase and bug-report features
   require the backend. Signing out keeps the local vault intact.
 - The website is download-only and does not host accounts, sign-in, checkout or payments.

@@ -95,8 +95,8 @@ check('content polls status so the TTL is applied while a tab stays open',
     /setInterval\([\s\S]{0,320}accountRefreshStatus\(\);[\s\S]{0,40}ACCOUNT_STATUS_POLL_MS/.test(content));
 
 /* L5 — serialized vault payload cap before encryption/decryption. */
-check('MAX_VAULT_JSON_BYTES is 12 MB',
-    /const MAX_VAULT_JSON_BYTES\s*=\s*12\s*\*\s*1024\s*\*\s*1024;/.test(background));
+check('MAX_VAULT_JSON_BYTES is 40 MB',
+    /const MAX_VAULT_JSON_BYTES\s*=\s*40\s*\*\s*1024\s*\*\s*1024;/.test(background));
 const saveBlock = caseBlock(background, 'vault_save', 'vault_lock');
 const importBlock = caseBlock(background, 'vault_import', 'account_status');
 check('vault_save caps serialized payload before encryption',

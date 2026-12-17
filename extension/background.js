@@ -39,8 +39,9 @@ const LOGOUT_TIMEOUT_MS = 5000;
 const AUTH_ERROR_CODES = new Set(['AUTH_REQUIRED', 'INVALID_TOKEN', 'TOKEN_REVOKED']);
 const PLAN_REFRESH_TTL_MS = 5 * 60 * 1000;
 /* SECURITY GUARD (L5): reject oversized serialized vault payloads before any
- * encryption or key derivation work. Browser storage quotas still apply. */
-const MAX_VAULT_JSON_BYTES = 12 * 1024 * 1024;
+ * encryption or key derivation work. "unlimitedStorage" removes the default
+ * chrome.storage.local quota; this bound keeps payload processing bounded. */
+const MAX_VAULT_JSON_BYTES = 40 * 1024 * 1024;
 const FILL_UNDO_TTL_MS = 10 * 60 * 1000;
 const FILL_UNDO_LIMIT = 20;
 
@@ -489,7 +490,7 @@ function vaultTooLarge() {
     return {
         error: 'VAULT_TOO_LARGE',
         code: 'VAULT_TOO_LARGE',
-        message: 'Vault data exceeds the 12 MB limit.'
+        message: 'Vault data exceeds the 40 MB limit.'
     };
 }
 

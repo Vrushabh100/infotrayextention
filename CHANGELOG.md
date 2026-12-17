@@ -2,6 +2,30 @@
 
 All notable changes to Infotray. The extension version is the manifest version.
 
+## Infotray 2.2.9 — 17 December 2026
+
+Host-reattachment and storage-headroom release. The vault format, cryptography, host permissions,
+pinned extension ID and network behavior are unchanged; `unlimitedStorage` is added to the manifest
+permissions.
+
+- TikTok and other hydration-driven SPAs replace the document DOM after `document_idle`. The content
+  script now reattaches the existing tray host to the new `document.documentElement` instead of
+  rebuilding it, so the closed shadow root, listeners, geometry and state survive. A throttled
+  `MutationObserver`, a 500 ms reattach guard and a 1.5-second fallback cover repeated replacements
+  and a replaced document root; closing the tray only toggles classes.
+- The serialized vault limit rises from 12 MB to 40 MB in the content script's pre-save check and in
+  the background `vault_save`/`vault_import` guard, with matching 40 MB error toasts.
+- `unlimitedStorage` is declared, removing the default `chrome.storage.local` quota while the 40 MB
+  processing bound remains.
+- Pro file uploads keep up to 10 attachments with a 2.5 MB per-file cap (10 × 2.5 MB).
+- Retained from 2.2.8: dark-theme row contrast, Light/auto-lock-off/Glass defaults, legacy
+  settings-import fallback and page-fill undo.
+- Retained from 2.2.7 and earlier: global unlock window, cross-tab settings and fields, ChatGPT
+  focus guard, header Refresh, auto-lock draft save, site approvals and Animation effects. If the
+  tray does not appear, set Site access to **On all sites**.
+- Rebuilt the release package as `infotray-2.2.9.zip` with `manifest.json` at the ZIP root. The
+  archive has 9 entries, including `glassfx.js`.
+
 ## Infotray 2.2.8 — 17 December 2026
 
 Polish and page-fill-undo release. The vault format, cryptography, permissions, host permissions,
